@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import CatMascot, { catMoodFromBudget, type CatMood } from "./CatMascot";
+import DebtPage from "./DebtPage";
+import InvestmentPage from "./InvestmentPage";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -12,6 +14,7 @@ import {
   ChartPie,
   Download,
   Gift,
+  HandCoins,
   Heart,
   Home as HomeIcon,
   Landmark,
@@ -31,6 +34,7 @@ import {
   Sun,
   Tag,
   Trash2,
+  TrendingUp,
   Utensils,
   Users,
   WalletCards,
@@ -48,6 +52,8 @@ import {
   type Currency,
   type TransactionType,
 } from "../lib/domain";
+import { getDebtWalletMovements } from "../lib/debts";
+import { getInvestmentWalletMovements } from "../lib/investments";
 import { CATEGORY_ICON_OPTIONS, DEFAULT_CATEGORIES } from "../lib/categories";
 import { isBackupReminderDue } from "../lib/backup";
 import type {
@@ -57,8 +63,13 @@ import type {
   BudgetRecord,
   Category,
   CategoryIconId,
+  DebtPaymentRecord,
+  DebtRecord,
   ExchangeRateCache,
   ExchangeRateHistoryRecord,
+  InvestmentPriceRecord,
+  InvestmentRecord,
+  InvestmentTradeRecord,
   Preferences,
   RecurringDraft,
   RecurringRule,
@@ -78,6 +89,11 @@ import {
   discardRecurringDraft,
   generateDueRecurringDrafts,
   getCategories,
+  getDebtPayments,
+  getDebts,
+  getInvestmentPrices,
+  getInvestments,
+  getInvestmentTrades,
   getBackupReminderDays,
   getBudgets,
   getExchangeRate,
@@ -104,7 +120,7 @@ import { BACKUP_REMINDER_OPTIONS, BUDGET_ALERT_THRESHOLDS } from "../lib/models"
 import { getTokyoDateString, parseRateInput, rateFromScaled, convertAmount } from "../lib/exchange-rate";
 import { getBudgetAlertLevel, getCrossedBudgetThresholds } from "../lib/budget-alerts";
 
-type View = "dashboard" | "transactions" | "wallets" | "budgets" | "reports" | "backup" | "settings" | "transfers" | "recurring";
+type View = "dashboard" | "transactions" | "wallets" | "budgets" | "reports" | "backup" | "settings" | "transfers" | "recurring" | "debts" | "investments";
 type ReportTransaction = Pick<TransactionRecord, "date" | "type" | "amount" | "categoryId">;
 type PersistentStorageStatus = "checking" | "granted" | "not-granted" | "unsupported" | "error";
 type ServiceWorkerStatus = "checking" | "ready" | "error";
@@ -155,6 +171,11 @@ export default function Home() {
   const [view, setView] = useState<View>("dashboard");
   const [wallets, setWallets] = useState<WalletRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [debts, setDebts] = useState<DebtRecord[]>([]);
+  const [debtPayments, setDebtPayments] = useState<DebtPaymentRecord[]>([]);
+  const [investments, setInvestments] = useState<InvestmentRecord[]>([]);
+  const [investmentTrades, setInvestmentTrades] = useState<InvestmentTradeRecord[]>([]);
+  const [investmentPrices, setInvestmentPrices] = useState<InvestmentPriceRecord[]>([]);
   const [budgets, setBudgets] = useState<BudgetRecord[]>([]);
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [rate, setRate] = useState<ExchangeRateCache | null>(null);
@@ -249,6 +270,11 @@ export default function Home() {
         const [
           storedWallets,
           storedTransactions,
+          storedDebts,
+          storedDebtPayments,
+          storedInvestments,
+          storedInvestmentTrades,
+          storedInvestmentPrices,
           storedCategories,
           storedRate,
           storedRateHistory,
@@ -259,6 +285,11 @@ export default function Home() {
         ] = await Promise.all([
           getWallets(),
           getTransactions(),
+          getDebts(),
+          getDebtPayments(),
+          getInvestments(),
+          getInvestmentTrades(),
+          getInvestmentPrices(),
           getCategories(),
           getExchangeRate(),
           getExchangeRateHistory(),
@@ -296,6 +327,11 @@ export default function Home() {
         }
         setWallets(storedWallets);
         setTransactions(storedTransactions);
+        setDebts(storedDebts);
+        setDebtPayments(storedDebtPayments);
+        setInvestments(storedInvestments);
+        setInvestmentTrades(storedInvestmentTrades);
+        setInvestmentPrices(storedInvestmentPrices);
         setBudgets(storedBudgets);
         setTransfers(storedTransfers);
         setRateHistory(resolvedRateHistory);
@@ -463,7 +499,10 @@ export default function Home() {
     fromAmount: transfer.fromAmount,
     toAmount: transfer.toAmount,
   }));
-  const balances = calculateCurrencyBalances(domainWallets, domainTransactions, domainTransfers);
+  const domainDebtMovements = getDebtWalletMovements(debts, debtPayments);
+  const domainInvestmentMovements = getInvestmentWalletMovements(investmentTrades);
+  const walletMovements = [...domainDebtMovements, ...domainInvestmentMovements];
+  const balances = calculateCurrencyBalances(domainWallets, domainTransactions, domainTransfers, walletMovements);
   const budgetSpent = (budget: BudgetRecord) =>
     calculateBudgetSpent(budget, transactions);
   const dashboardMonth = currentMonth();
@@ -507,6 +546,21 @@ export default function Home() {
   }
   async function refreshTransactions() {
     setTransactions(await getTransactions());
+  }
+  async function refreshDebts() {
+    const [nextDebts, nextPayments] = await Promise.all([getDebts(), getDebtPayments()]);
+    setDebts(nextDebts);
+    setDebtPayments(nextPayments);
+  }
+  async function refreshInvestments() {
+    const [nextInvestments, nextTrades, nextPrices] = await Promise.all([
+      getInvestments(),
+      getInvestmentTrades(),
+      getInvestmentPrices(),
+    ]);
+    setInvestments(nextInvestments);
+    setInvestmentTrades(nextTrades);
+    setInvestmentPrices(nextPrices);
   }
   async function refreshBudgets() {
     setBudgets(await getBudgets());
@@ -582,11 +636,14 @@ export default function Home() {
     }
     if (
       transactions.some((transaction) => transaction.walletId === wallet.id) ||
+      debts.some((debt) => debt.walletId === wallet.id) ||
+      debtPayments.some((payment) => payment.walletId === wallet.id) ||
+      investmentTrades.some((trade) => trade.walletId === wallet.id) ||
       transfers.some((transfer) =>
         transfer.fromWalletId === wallet.id || transfer.toWalletId === wallet.id,
       )
     ) {
-      setToast("Dompet yang memiliki transaksi tidak dapat dihapus");
+      setToast("Dompet yang memiliki transaksi, utang, piutang, atau investasi terkait tidak dapat dihapus");
       return;
     }
     if (recurringRules.some((rule) => rule.walletId === wallet.id)) {
@@ -1231,11 +1288,16 @@ export default function Home() {
   async function exportBackup() {
     const exportedAt = new Date().toISOString();
     const backup: BackupEnvelope = {
-      schemaVersion: 8,
+      schemaVersion: 10,
       exportedAt,
       app: "Cuanku",
       wallets,
       transactions,
+      debts,
+      debtPayments,
+      investments,
+      investmentTrades,
+      investmentPrices,
       categories,
       budgets,
       exchangeRateHistory: rateHistory,
@@ -1366,6 +1428,11 @@ export default function Home() {
       await replaceAllData({
         wallets: backup.wallets,
         transactions: backup.transactions,
+        debts: backup.debts,
+        debtPayments: backup.debtPayments,
+        investments: backup.investments,
+        investmentTrades: backup.investmentTrades,
+        investmentPrices: backup.investmentPrices,
         categories: backup.categories,
         budgets: backup.budgets,
         exchangeRateHistory: backup.exchangeRateHistory,
@@ -1379,6 +1446,11 @@ export default function Home() {
       await refreshTransactions();
       await refreshBudgets();
       setCategories(backup.categories);
+      setDebts(backup.debts);
+      setDebtPayments(backup.debtPayments);
+      setInvestments(backup.investments);
+      setInvestmentTrades(backup.investmentTrades);
+      setInvestmentPrices(backup.investmentPrices);
       setRateHistory(backup.exchangeRateHistory);
       setTransfers(backup.transfers);
       setRecurringRules(backup.recurringRules);
@@ -1420,10 +1492,15 @@ export default function Home() {
   }
 
   async function deleteAllData() {
-    if (!window.confirm("Hapus seluruh dompet dan transaksi? Tindakan ini tidak dapat dibatalkan.")) return;
+    if (!window.confirm("Hapus seluruh dompet, transaksi, utang, piutang, dan investasi? Tindakan ini tidak dapat dibatalkan.")) return;
     await replaceAllData({
       wallets: [],
       transactions: [],
+      debts: [],
+      debtPayments: [],
+      investments: [],
+      investmentTrades: [],
+      investmentPrices: [],
       categories: DEFAULT_CATEGORIES,
       budgets: [],
       exchangeRateHistory: [],
@@ -1436,6 +1513,11 @@ export default function Home() {
     await refreshTransactions();
     await refreshBudgets();
     setCategories(DEFAULT_CATEGORIES);
+    setDebts([]);
+    setDebtPayments([]);
+    setInvestments([]);
+    setInvestmentTrades([]);
+    setInvestmentPrices([]);
     setRate(null);
     setRateHistory([]);
     setTransfers([]);
@@ -1582,11 +1664,13 @@ export default function Home() {
           <NavButton active={view === "reports"} icon={<Landmark size={18} />} label="Laporan" onClick={() => setView("reports")} />
           <NavButton className="mobile-more-item" active={view === "transfers"} icon={<ArrowLeftRight size={18} />} label="Transfer" onClick={() => setView("transfers")} />
           <NavButton className="mobile-more-item" active={view === "recurring"} icon={<RefreshCw size={18} />} label="Berulang" onClick={() => setView("recurring")} />
+          <NavButton className="mobile-more-item" active={view === "investments"} icon={<TrendingUp size={18} />} label="Investasi" onClick={() => setView("investments")} />
+          <NavButton className="mobile-more-item" active={view === "debts"} icon={<HandCoins size={18} />} label="Utang & Piutang" onClick={() => setView("debts")} />
           <NavButton className="mobile-more-item" active={view === "backup"} icon={<Download size={18} />} label="Backup" onClick={() => setView("backup")} />
           <NavButton className="mobile-more-item" active={view === "settings"} icon={<Settings size={18} />} label="Pengaturan" onClick={() => setView("settings")} />
-          <div className={`mobile-more${["wallets", "transfers", "recurring", "backup", "settings"].includes(view) ? " active" : ""}`} ref={moreMenuRef}>
+          <div className={`mobile-more${["wallets", "transfers", "recurring", "debts", "investments", "backup", "settings"].includes(view) ? " active" : ""}`} ref={moreMenuRef}>
             <button
-              className={`nav-item${["wallets", "transfers", "recurring", "backup", "settings"].includes(view) ? " active" : ""}`}
+              className={`nav-item${["wallets", "transfers", "recurring", "debts", "investments", "backup", "settings"].includes(view) ? " active" : ""}`}
               aria-expanded={moreOpen}
               aria-controls="mobile-more-menu"
               aria-label="Lainnya"
@@ -1599,6 +1683,8 @@ export default function Home() {
                 <button onClick={() => selectMoreView("wallets")}><WalletCards size={18} /> Dompet</button>
                 <button onClick={() => selectMoreView("transfers")}><ArrowLeftRight size={18} /> Transfer</button>
                 <button onClick={() => selectMoreView("recurring")}><RefreshCw size={18} /> Transaksi berulang</button>
+                <button onClick={() => selectMoreView("investments")}><TrendingUp size={18} /> Investasi</button>
+                <button onClick={() => selectMoreView("debts")}><HandCoins size={18} /> Utang &amp; Piutang</button>
                 <button onClick={() => selectMoreView("backup")}><Download size={18} /> Backup</button>
                 <button onClick={() => selectMoreView("settings")}><Settings size={18} /> Pengaturan</button>
               </nav>
@@ -1617,6 +1703,8 @@ export default function Home() {
               wallets: "Dompet",
               budgets: "Anggaran",
               reports: "Laporan",
+              debts: "Utang & Piutang",
+              investments: "Investasi",
               backup: "Backup & Pemulihan",
               settings: "Pengaturan",
               transfers: "Transfer antar-dompet",
@@ -1854,6 +1942,20 @@ export default function Home() {
               </section>
             )}
 
+            {view === "debts" && (
+              <DebtPage debts={debts} payments={debtPayments} wallets={wallets} onDataChange={refreshDebts} />
+            )}
+
+            {view === "investments" && (
+              <InvestmentPage
+                investments={investments}
+                trades={investmentTrades}
+                prices={investmentPrices}
+                wallets={wallets}
+                onDataChange={refreshInvestments}
+              />
+            )}
+
             {view === "recurring" && (
               <section>
                 <div className="section-heading">
@@ -1942,9 +2044,9 @@ export default function Home() {
                           <h3>{wallet.name}</h3>
                           {wallet.kind === "credit" ? (
                             <>
-                              <strong>{formatMoney(calculateWalletBalance(wallet, domainTransactions, domainTransfers), wallet.currency)}</strong>
+                              <strong>{formatMoney(calculateWalletBalance(wallet, domainTransactions, domainTransfers, domainDebtMovements), wallet.currency)}</strong>
                               <small>{wallet.creditLimit
-                                ? `Utang · Sisa limit ${formatMoney(Math.max(0, wallet.creditLimit - calculateWalletBalance(wallet, domainTransactions, domainTransfers)), wallet.currency)}`
+                                ? `Utang · Sisa limit ${formatMoney(Math.max(0, wallet.creditLimit - calculateWalletBalance(wallet, domainTransactions, domainTransfers, domainDebtMovements)), wallet.currency)}`
                                 : "Utang kartu kredit"}</small>
                               {(wallet.statementClosingDay || wallet.paymentDueDay) && (
                                 <small>
@@ -1955,7 +2057,7 @@ export default function Home() {
                               )}
                             </>
                           ) : (
-                            <strong>{formatMoney(calculateCurrencyBalances([wallet], domainTransactions, domainTransfers)[wallet.currency], wallet.currency)}</strong>
+                            <strong>{formatMoney(calculateCurrencyBalances([wallet], domainTransactions, domainTransfers, domainDebtMovements)[wallet.currency], wallet.currency)}</strong>
                           )}
                         </div>
                         <div className="wallet-actions">
@@ -2153,7 +2255,7 @@ export default function Home() {
               <section className="settings-grid">
                 <article className="settings-card">
                   <h2>Export backup</h2>
-                  <p>Unduh seluruh dompet, transaksi, kategori, dan preferensi sebagai JSON.</p>
+                  <p>Unduh dompet, transaksi, utang-piutang, investasi, kategori, dan preferensi sebagai JSON.</p>
                   <button className="primary-button" onClick={exportBackup}><Download size={16} /> Unduh JSON</button>
                 </article>
                 <article className="settings-card">
@@ -2163,7 +2265,7 @@ export default function Home() {
                 </article>
                 <article className="settings-card danger-card">
                   <h2>Hapus seluruh data</h2>
-                  <p>Tindakan ini menghapus semua dompet dan transaksi dari browser.</p>
+                  <p>Tindakan ini menghapus semua dompet, transaksi, utang, piutang, dan investasi dari browser.</p>
                   <button className="danger-button" onClick={deleteAllData}><Trash2 size={16} /> Hapus data</button>
                 </article>
               </section>
@@ -2471,6 +2573,8 @@ function mascotMood(view: View) {
     settings: "mengatur",
     transfers: "mengantar uang",
     recurring: "menunggu jadwal",
+    debts: "mencatat saldo",
+    investments: "mengamati aset",
   };
   return moods[view];
 }
@@ -2486,6 +2590,8 @@ function mascotExpression(view: View): CatMood {
     settings: "curious",
     transfers: "surprised",
     recurring: "sleep",
+    debts: "curious",
+    investments: "curious",
   };
   return expressions[view];
 }
@@ -2501,6 +2607,8 @@ function mascotCaption(view: View) {
     settings: "Semua nyaman",
     transfers: "Pergi dengan aman",
     recurring: "Jadwalku siap",
+    debts: "Semua tercatat",
+    investments: "Pantau dengan tenang",
   };
   return captions[view];
 }
@@ -2605,6 +2713,7 @@ function TransactionList({
         const wallet = wallets.find((item) => item.id === transaction.walletId);
         const currency = wallet?.currency ?? "IDR";
         const isTransferFee = Boolean(transaction.transferId);
+        const note = transaction.note?.trim();
         return (
           <article className="transaction-row" key={`transaction-${transaction.id}`}>
             <div className={transaction.type === "income" ? "transaction-icon income" : "transaction-icon expense"}>
@@ -2613,6 +2722,7 @@ function TransactionList({
             <div className="transaction-main">
               <h3>{categoryName(transaction.categoryId)}{transaction.recurringRuleId ? " · Berulang" : ""}</h3>
               <p>{walletNameFor(transaction.walletId)} · {new Date(transaction.date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Tokyo" })}</p>
+              {note && <small className="transaction-note">{note}</small>}
             </div>
             <strong className={transaction.type === "income" ? "income" : "expense"}>
               {transaction.type === "income" ? "+" : "-"}{formatMoney(transaction.amount, currency)}

@@ -29,8 +29,13 @@ const backup = {
 describe("backup validation", () => {
   it("migrates a valid version 1 backup without losing transactions", () => {
     const migrated = validateBackup(backup);
-    expect(migrated.schemaVersion).toBe(8);
+    expect(migrated.schemaVersion).toBe(10);
     expect(migrated.transactions).toEqual(backup.transactions);
+    expect(migrated.debts).toEqual([]);
+    expect(migrated.debtPayments).toEqual([]);
+    expect(migrated.investments).toEqual([]);
+    expect(migrated.investmentTrades).toEqual([]);
+    expect(migrated.investmentPrices).toEqual([]);
     expect(migrated.budgets).toEqual([]);
     expect(migrated.exchangeRateHistory).toEqual([]);
     expect(migrated.transfers).toEqual([]);
@@ -99,6 +104,205 @@ describe("backup validation", () => {
       showEquivalentInReports: true,
     });
     expect(current.budgets).toHaveLength(1);
+    expect(current.debts).toEqual([]);
+    expect(current.debtPayments).toEqual([]);
+    expect(current.investments).toEqual([]);
+  });
+
+  it("preserves debt records and payments in version 9 backups", () => {
+    const debt = {
+      id: "debt-1",
+      direction: "payable",
+      counterparty: "Rina",
+      description: "Pinjam untuk tiket",
+      currency: "JPY",
+      principal: 10000,
+      date: "2026-11-20",
+      dueDate: "2026-12-20",
+      openingBalance: false,
+      walletId: "wallet-1",
+      createdAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+    };
+    const payment = {
+      id: "payment-1",
+      debtId: "debt-1",
+      amount: 2500,
+      date: "2026-11-25",
+      walletId: "wallet-1",
+      note: "Pembayaran sebagian",
+      createdAt: "2026-11-25T00:00:00.000Z",
+      updatedAt: "2026-11-25T00:00:00.000Z",
+    };
+    const migrated = validateBackup({
+      ...backup,
+      schemaVersion: 9,
+      budgets: [],
+      exchangeRateHistory: [],
+      transfers: [],
+      recurringRules: [],
+      recurringDrafts: [],
+      debts: [debt],
+      debtPayments: [payment],
+    });
+
+    expect(migrated.debts).toEqual([debt]);
+    expect(migrated.debtPayments).toEqual([payment]);
+    expect(migrated.investments).toEqual([]);
+  });
+
+  it("preserves investment positions, trades, and manual prices in version 10 backups", () => {
+    const investment = {
+      id: "asset-1",
+      name: "Bitcoin",
+      assetType: "crypto",
+      currency: "JPY",
+      createdAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+    };
+    const trade = {
+      id: "trade-1",
+      investmentId: "asset-1",
+      type: "buy",
+      quantity: 0.001,
+      unitPrice: 100000,
+      fee: 100,
+      date: "2026-11-20",
+      walletId: "wallet-1",
+      createdAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+    };
+    const price = {
+      id: "price-1",
+      investmentId: "asset-1",
+      unitPrice: 120000,
+      date: "2026-11-21",
+      source: "Manual",
+      createdAt: "2026-11-21T00:00:00.000Z",
+    };
+    const migrated = validateBackup({
+      ...backup,
+      schemaVersion: 10,
+      budgets: [],
+      exchangeRateHistory: [],
+      transfers: [],
+      recurringRules: [],
+      recurringDrafts: [],
+      debts: [],
+      debtPayments: [],
+      investments: [investment],
+      investmentTrades: [trade],
+      investmentPrices: [price],
+    });
+
+    expect(migrated.investments).toEqual([investment]);
+    expect(migrated.investmentTrades).toEqual([trade]);
+    expect(migrated.investmentPrices).toEqual([price]);
+  });
+
+  it("rejects orphaned investment records, mismatched wallets, and overselling", () => {
+    const investment = {
+      id: "asset-1",
+      name: "Aset",
+      assetType: "stock",
+      currency: "JPY",
+      createdAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+    };
+    const buy = {
+      id: "buy-1",
+      investmentId: "asset-1",
+      type: "buy",
+      quantity: 1,
+      unitPrice: 100,
+      fee: 0,
+      date: "2026-11-20",
+      createdAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+    };
+    const base = {
+      ...backup,
+      schemaVersion: 10,
+      budgets: [],
+      exchangeRateHistory: [],
+      transfers: [],
+      recurringRules: [],
+      recurringDrafts: [],
+      debts: [],
+      debtPayments: [],
+      investments: [investment],
+      investmentPrices: [],
+    };
+
+    expect(() => validateBackup({
+      ...base,
+      investmentTrades: [{ ...buy, investmentId: "missing" }],
+    })).toThrow(/missing investment/i);
+    expect(() => validateBackup({
+      ...base,
+      investmentTrades: [
+        buy,
+        { ...buy, id: "sell-1", type: "sell", quantity: 2, date: "2026-11-21" },
+      ],
+    })).toThrow(/melebihi unit/i);
+    const idrWallet = { ...backup.wallets[0], id: "idr-wallet", currency: "IDR" as const };
+    expect(() => validateBackup({
+      ...base,
+      wallets: [...backup.wallets, idrWallet],
+      investmentTrades: [{ ...buy, walletId: idrWallet.id }],
+    })).toThrow(/mismatched/i);
+  });
+
+  it("rejects orphaned debt payments, mismatched wallets, and overpayments", () => {
+    const debt = {
+      id: "debt-1",
+      direction: "receivable",
+      counterparty: "Rina",
+      currency: "JPY",
+      principal: 1000,
+      date: "2026-11-20",
+      openingBalance: true,
+      createdAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+    };
+    const base = {
+      ...backup,
+      schemaVersion: 9,
+      budgets: [],
+      exchangeRateHistory: [],
+      transfers: [],
+      recurringRules: [],
+      recurringDrafts: [],
+      debts: [debt],
+      debtPayments: [],
+    };
+    const payment = {
+      id: "payment-1",
+      debtId: "debt-1",
+      amount: 100,
+      date: "2026-11-25",
+      createdAt: "2026-11-25T00:00:00.000Z",
+      updatedAt: "2026-11-25T00:00:00.000Z",
+    };
+
+    expect(() => validateBackup({
+      ...base,
+      debtPayments: [{ ...payment, debtId: "missing-debt" }],
+    })).toThrow(/missing debt/i);
+    expect(() => validateBackup({
+      ...base,
+      debtPayments: [{ ...payment, amount: 1001 }],
+    })).toThrow(/exceed/i);
+    expect(() => validateBackup({
+      ...base,
+      debts: [{ ...debt, date: "2026-02-31" }],
+    })).toThrow(/versi 9 tidak valid/i);
+    const idrWallet = { ...backup.wallets[0], id: "idr-wallet", currency: "IDR" as const };
+    expect(() => validateBackup({
+      ...base,
+      wallets: [...backup.wallets, idrWallet],
+      debts: [{ ...debt, openingBalance: false, walletId: idrWallet.id }],
+    })).toThrow(/mismatched/i);
   });
 
   it("migrates version 6 transfers to same-currency transfers", () => {

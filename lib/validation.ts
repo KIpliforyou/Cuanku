@@ -4,9 +4,19 @@ import type {
   BackupEnvelope,
   BudgetRecord,
   BudgetAlertThreshold,
+  DebtPaymentRecord,
+  DebtRecord,
+  InvestmentPriceRecord,
+  InvestmentRecord,
+  InvestmentTradeRecord,
   Preferences,
 } from "./models";
 import { convertAmount } from "./exchange-rate";
+import {
+  calculateInvestmentHolding,
+  getInvestmentTradeCashAmount,
+  roundInvestmentQuantity,
+} from "./investments";
 
 export const walletSchema = z.object({
   id: z.string().min(1),
@@ -51,6 +61,109 @@ export const budgetSchema = z.object({
   alertThresholds: z.array(z.union([z.literal(80), z.literal(100)])).optional(),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
+});
+
+const dateOnlySchema = z.string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/)
+  .refine((value) => {
+    const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+    return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+  });
+
+export const debtSchema = z.object({
+  id: z.string().min(1),
+  direction: z.enum(["payable", "receivable"]),
+  counterparty: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(200).optional(),
+  currency: z.enum(["JPY", "IDR"]),
+  principal: z.number().safe().int().positive(),
+  date: dateOnlySchema,
+  dueDate: dateOnlySchema.optional(),
+  openingBalance: z.boolean(),
+  walletId: z.string().min(1).optional(),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+}).superRefine((debt, context) => {
+  if (debt.openingBalance && debt.walletId) {
+    context.addIssue({ code: "custom", path: ["walletId"], message: "Saldo awal tidak boleh mengubah saldo dompet." });
+  }
+  if (!debt.openingBalance && !debt.walletId) {
+    context.addIssue({ code: "custom", path: ["walletId"], message: "Pilih dompet untuk mencatat perubahan saldo." });
+  }
+});
+
+export const debtPaymentSchema = z.object({
+  id: z.string().min(1),
+  debtId: z.string().min(1),
+  amount: z.number().safe().int().positive(),
+  date: dateOnlySchema,
+  walletId: z.string().min(1).optional(),
+  note: z.string().trim().max(500).optional(),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+});
+
+export const investmentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(100),
+  assetType: z.enum(["stock", "mutual_fund", "etf", "gold", "bond", "crypto", "other"]),
+  currency: z.enum(["JPY", "IDR"]),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+});
+
+const investmentTradeBaseSchema = z.object({
+  id: z.string().min(1),
+  investmentId: z.string().min(1),
+  date: dateOnlySchema,
+  walletId: z.string().min(1).optional(),
+  note: z.string().trim().max(500).optional(),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+});
+
+const investmentQuantitySchema = z.number()
+  .finite()
+  .positive()
+  .max(Number.MAX_SAFE_INTEGER)
+  .refine((quantity) => roundInvestmentQuantity(quantity) === quantity);
+
+export const investmentTradeSchema = z.discriminatedUnion("type", [
+  investmentTradeBaseSchema.extend({
+    type: z.literal("buy"),
+    quantity: investmentQuantitySchema,
+    unitPrice: z.number().safe().int().positive(),
+    fee: z.number().safe().int().nonnegative(),
+  }),
+  investmentTradeBaseSchema.extend({
+    type: z.literal("sell"),
+    quantity: investmentQuantitySchema,
+    unitPrice: z.number().safe().int().positive(),
+    fee: z.number().safe().int().nonnegative(),
+  }),
+  investmentTradeBaseSchema.extend({
+    type: z.literal("dividend"),
+    amount: z.number().safe().int().positive(),
+  }),
+]).superRefine((trade, context) => {
+  try {
+    getInvestmentTradeCashAmount(trade);
+  } catch (error) {
+    context.addIssue({
+      code: "custom",
+      path: ["fee"],
+      message: error instanceof Error ? error.message : "Nominal transaksi investasi tidak valid.",
+    });
+  }
+});
+
+export const investmentPriceSchema = z.object({
+  id: z.string().min(1),
+  investmentId: z.string().min(1),
+  unitPrice: z.number().safe().int().positive(),
+  date: dateOnlySchema,
+  source: z.string().trim().min(1).max(100),
+  createdAt: z.iso.datetime({ offset: true }),
 });
 
 export const exchangeRateCacheSchema = z.object({
@@ -191,8 +304,21 @@ const backupV7Schema = backupV6Schema.extend({
   transfers: z.array(transferSchema),
 });
 
-export const backupSchema = backupV7Schema.extend({
+const backupV8Schema = backupV7Schema.extend({
   schemaVersion: z.literal(8),
+});
+
+export const backupV9Schema = backupV8Schema.extend({
+  schemaVersion: z.literal(9),
+  debts: z.array(debtSchema),
+  debtPayments: z.array(debtPaymentSchema),
+});
+
+export const backupSchema = backupV9Schema.extend({
+  schemaVersion: z.literal(10),
+  investments: z.array(investmentSchema),
+  investmentTrades: z.array(investmentTradeSchema),
+  investmentPrices: z.array(investmentPriceSchema),
 });
 
 type ParsedBackup = {
@@ -200,6 +326,11 @@ type ParsedBackup = {
   app: "Cuanku";
   wallets: z.infer<typeof walletSchema>[];
   transactions: z.infer<typeof transactionSchema>[];
+  debts?: DebtRecord[];
+  debtPayments?: DebtPaymentRecord[];
+  investments?: InvestmentRecord[];
+  investmentTrades?: InvestmentTradeRecord[];
+  investmentPrices?: InvestmentPriceRecord[];
   categories: z.infer<typeof categorySchema>[];
   budgets?: z.infer<typeof budgetSchema>[];
   exchangeRateHistory?: z.infer<typeof rateHistorySchema>[];
@@ -211,11 +342,16 @@ type ParsedBackup = {
 
 function normalizeBackup(parsed: ParsedBackup): BackupEnvelope {
   return {
-    schemaVersion: 8,
+    schemaVersion: 10,
     exportedAt: parsed.exportedAt,
     app: parsed.app,
     wallets: parsed.wallets,
     transactions: parsed.transactions,
+    debts: parsed.debts ?? [],
+    debtPayments: parsed.debtPayments ?? [],
+    investments: parsed.investments ?? [],
+    investmentTrades: parsed.investmentTrades ?? [],
+    investmentPrices: parsed.investmentPrices ?? [],
     categories: parsed.categories,
     budgets: (parsed.budgets ?? []).map((budget) => ({
       ...budget,
@@ -249,6 +385,8 @@ function parseBackupVersion(value: unknown): BackupEnvelope {
     6: "Struktur backup versi 6 tidak valid. Data lokal tidak diubah.",
     7: "Struktur backup versi 7 tidak valid. Data lokal tidak diubah.",
     8: "Struktur file backup tidak valid. Data lokal tidak diubah.",
+    9: "Struktur file backup versi 9 tidak valid. Data lokal tidak diubah.",
+    10: "Struktur file backup versi 10 tidak valid. Data lokal tidak diubah.",
   };
   const schemas = {
     1: backupV1Schema,
@@ -258,7 +396,9 @@ function parseBackupVersion(value: unknown): BackupEnvelope {
     5: backupV5Schema,
     6: backupV6Schema,
     7: backupV7Schema,
-    8: backupSchema,
+    8: backupV8Schema,
+    9: backupV9Schema,
+    10: backupSchema,
   } as const;
   const schema = schemas[version.data.schemaVersion as keyof typeof schemas];
   if (!schema) throw new Error(`Versi backup ${version.data.schemaVersion} tidak didukung.`);
@@ -312,6 +452,64 @@ export function validateBackup(value: unknown) {
     throw new Error("Backup contains duplicate exchange rate history entries");
   }
   const walletsById = new Map(parsed.wallets.map((wallet) => [wallet.id, wallet]));
+  const debtIds = new Set(parsed.debts.map((debt) => debt.id));
+  if (debtIds.size !== parsed.debts.length) {
+    throw new Error("Backup contains duplicate debt IDs");
+  }
+  if (new Set(parsed.debtPayments.map((payment) => payment.id)).size !== parsed.debtPayments.length) {
+    throw new Error("Backup contains duplicate debt payment IDs");
+  }
+  for (const debt of parsed.debts) {
+    if (debt.walletId) {
+      const wallet = walletsById.get(debt.walletId);
+      if (!wallet || wallet.currency !== debt.currency || wallet.kind === "credit") {
+        throw new Error("A debt refers to a missing, mismatched, or credit wallet");
+      }
+    }
+  }
+  const paidByDebt = new Map<string, number>();
+  for (const payment of parsed.debtPayments) {
+    const debt = parsed.debts.find((item) => item.id === payment.debtId);
+    if (!debt) throw new Error("A debt payment refers to a missing debt");
+    if (payment.walletId) {
+      const wallet = walletsById.get(payment.walletId);
+      if (!wallet || wallet.currency !== debt.currency || wallet.kind === "credit") {
+        throw new Error("A debt payment refers to a missing, mismatched, or credit wallet");
+      }
+    }
+    paidByDebt.set(payment.debtId, (paidByDebt.get(payment.debtId) ?? 0) + payment.amount);
+  }
+  if (parsed.debts.some((debt) => (paidByDebt.get(debt.id) ?? 0) > debt.principal)) {
+    throw new Error("Debt payments exceed the original amount");
+  }
+  const investmentIds = new Set(parsed.investments.map((investment) => investment.id));
+  if (investmentIds.size !== parsed.investments.length) {
+    throw new Error("Backup contains duplicate investment IDs");
+  }
+  if (new Set(parsed.investmentTrades.map((trade) => trade.id)).size !== parsed.investmentTrades.length) {
+    throw new Error("Backup contains duplicate investment trade IDs");
+  }
+  if (new Set(parsed.investmentPrices.map((price) => price.id)).size !== parsed.investmentPrices.length) {
+    throw new Error("Backup contains duplicate investment price IDs");
+  }
+  for (const trade of parsed.investmentTrades) {
+    const investment = parsed.investments.find((item) => item.id === trade.investmentId);
+    if (!investment) throw new Error("An investment trade refers to a missing investment");
+    if (trade.walletId) {
+      const wallet = walletsById.get(trade.walletId);
+      if (!wallet || wallet.currency !== investment.currency || wallet.kind === "credit") {
+        throw new Error("An investment trade refers to a missing, mismatched, or credit wallet");
+      }
+    }
+  }
+  for (const price of parsed.investmentPrices) {
+    if (!investmentIds.has(price.investmentId)) {
+      throw new Error("An investment price refers to a missing investment");
+    }
+  }
+  for (const investment of parsed.investments) {
+    calculateInvestmentHolding(investment, parsed.investmentTrades, parsed.investmentPrices);
+  }
   if (new Set(parsed.transfers.map((transfer) => transfer.id)).size !== parsed.transfers.length) {
     throw new Error("Backup contains duplicate transfer IDs");
   }

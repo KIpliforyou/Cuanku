@@ -110,6 +110,92 @@ export type TransferRecord = {
   updatedAt: string;
 };
 
+export type DebtDirection = "payable" | "receivable";
+
+export type DebtRecord = {
+  id: string;
+  direction: DebtDirection;
+  counterparty: string;
+  description?: string;
+  currency: Currency;
+  principal: number;
+  date: string;
+  dueDate?: string;
+  openingBalance: boolean;
+  walletId?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DebtPaymentRecord = {
+  id: string;
+  debtId: string;
+  amount: number;
+  date: string;
+  walletId?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const INVESTMENT_ASSET_TYPES = [
+  "stock",
+  "mutual_fund",
+  "etf",
+  "gold",
+  "bond",
+  "crypto",
+  "other",
+] as const;
+export type InvestmentAssetType = (typeof INVESTMENT_ASSET_TYPES)[number];
+
+export type InvestmentRecord = {
+  id: string;
+  name: string;
+  assetType: InvestmentAssetType;
+  currency: Currency;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type InvestmentTradeBase = {
+  id: string;
+  investmentId: string;
+  date: string;
+  walletId?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type InvestmentTradeRecord = InvestmentTradeBase & (
+  | {
+      type: "buy";
+      quantity: number;
+      unitPrice: number;
+      fee: number;
+    }
+  | {
+      type: "sell";
+      quantity: number;
+      unitPrice: number;
+      fee: number;
+    }
+  | {
+      type: "dividend";
+      amount: number;
+    }
+);
+
+export type InvestmentPriceRecord = {
+  id: string;
+  investmentId: string;
+  unitPrice: number;
+  date: string;
+  source: string;
+  createdAt: string;
+};
+
 export type RecurringFrequency = "weekly" | "monthly" | "yearly";
 
 export type RecurringRule = {
@@ -152,11 +238,16 @@ export type Preferences = {
 };
 
 export type BackupEnvelope = {
-  schemaVersion: 8;
+  schemaVersion: 10;
   exportedAt: string;
   app: "Cuanku";
   wallets: WalletRecord[];
   transactions: TransactionRecord[];
+  debts: DebtRecord[];
+  debtPayments: DebtPaymentRecord[];
+  investments: InvestmentRecord[];
+  investmentTrades: InvestmentTradeRecord[];
+  investmentPrices: InvestmentPriceRecord[];
   categories: Category[];
   budgets: BudgetRecord[];
   exchangeRateHistory: ExchangeRateHistoryRecord[];

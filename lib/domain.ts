@@ -45,10 +45,19 @@ export type WalletTransfer = {
   toAmount: number;
 };
 
+export type WalletBalanceMovement = {
+  walletId: string;
+  direction: "in" | "out";
+  amount: number;
+};
+
+export type DebtWalletMovement = WalletBalanceMovement;
+
 export function calculateWalletBalance(
   wallet: Wallet,
   transactions: Transaction[],
   transfers: WalletTransfer[] = [],
+  walletMovements: WalletBalanceMovement[] = [],
 ): number {
   if (wallet.kind === "credit") {
     const purchases = transactions
@@ -75,21 +84,27 @@ export function calculateWalletBalance(
       (transfer.fromWalletId === wallet.id ? transfer.fromAmount : 0),
     0,
   );
-  return wallet.openingBalance + transactionBalance + transferBalance;
+  const movementBalance = walletMovements.reduce(
+    (balance, movement) => balance +
+      (movement.walletId === wallet.id ? movement.direction === "in" ? movement.amount : -movement.amount : 0),
+    0,
+  );
+  return wallet.openingBalance + transactionBalance + transferBalance + movementBalance;
 }
 
 export function calculateCurrencyBalances(
   wallets: Wallet[],
   transactions: Transaction[],
   transfers: WalletTransfer[] = [],
+  walletMovements: WalletBalanceMovement[] = [],
 ): Record<Currency, number> {
   return {
     JPY: wallets
       .filter((wallet) => wallet.currency === "JPY" && wallet.kind !== "credit")
-      .reduce((total, wallet) => total + calculateWalletBalance(wallet, transactions, transfers), 0),
+      .reduce((total, wallet) => total + calculateWalletBalance(wallet, transactions, transfers, walletMovements), 0),
     IDR: wallets
       .filter((wallet) => wallet.currency === "IDR" && wallet.kind !== "credit")
-      .reduce((total, wallet) => total + calculateWalletBalance(wallet, transactions, transfers), 0),
+      .reduce((total, wallet) => total + calculateWalletBalance(wallet, transactions, transfers, walletMovements), 0),
   };
 }
 

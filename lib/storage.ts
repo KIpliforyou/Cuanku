@@ -2,6 +2,7 @@ import {
   openDB,
   type DBSchema,
   type IDBPDatabase,
+  type IDBPObjectStore,
   type IDBPTransaction,
   type StoreNames,
 } from "idb";
@@ -9,8 +10,13 @@ import type {
   BackupReminderDays,
   BudgetRecord,
   Category,
+  DebtPaymentRecord,
+  DebtRecord,
   ExchangeRateCache,
   ExchangeRateHistoryRecord,
+  InvestmentPriceRecord,
+  InvestmentRecord,
+  InvestmentTradeRecord,
   RecurringDraft,
   RecurringRule,
   TransactionRecord,
@@ -19,12 +25,25 @@ import type {
 } from "./models";
 import { getDueRecurringDates } from "./recurring";
 import { getTokyoDateString, rateFromScaled } from "./exchange-rate";
+import {
+  debtPaymentSchema,
+  debtSchema,
+  investmentPriceSchema,
+  investmentSchema,
+  investmentTradeSchema,
+} from "./validation";
+import { calculateInvestmentHolding } from "./investments";
 
-export const DATABASE_SCHEMA_VERSION = 8;
+export const DATABASE_SCHEMA_VERSION = 10;
 
 export interface CuankuDB extends DBSchema {
   wallets: { key: string; value: WalletRecord };
   transactions: { key: string; value: TransactionRecord };
+  debts: { key: string; value: DebtRecord };
+  debtPayments: { key: string; value: DebtPaymentRecord };
+  investments: { key: string; value: InvestmentRecord };
+  investmentTrades: { key: string; value: InvestmentTradeRecord };
+  investmentPrices: { key: string; value: InvestmentPriceRecord };
   categories: { key: string; value: Category };
   budgets: { key: string; value: BudgetRecord };
   exchangeRate: { key: string; value: ExchangeRateCache };
@@ -83,6 +102,15 @@ export function applyCuankuMigrations(
         }
       }
     });
+  }
+  if (oldVersion < 9) {
+    db.createObjectStore("debts", { keyPath: "id" });
+    db.createObjectStore("debtPayments", { keyPath: "id" });
+  }
+  if (oldVersion < 10) {
+    db.createObjectStore("investments", { keyPath: "id" });
+    db.createObjectStore("investmentTrades", { keyPath: "id" });
+    db.createObjectStore("investmentPrices", { keyPath: "id" });
   }
   if (oldVersion < DATABASE_SCHEMA_VERSION) {
     void transaction.objectStore("meta").put(DATABASE_SCHEMA_VERSION, "schemaVersion");
@@ -178,6 +206,235 @@ export async function deleteBudget(id: string) {
 }
 export async function deleteTransaction(id: string) {
   return (await getDb()).delete("transactions", id);
+}
+
+export async function getDebts() {
+  return (await getDb()).getAll("debts");
+}
+
+export async function getDebtPayments() {
+  return (await getDb()).getAll("debtPayments");
+}
+
+async function validateDebtWallet<T extends StoreNames<CuankuDB>[]>(
+  walletStore: IDBPObjectStore<CuankuDB, T, "wallets", "readwrite">,
+  walletId: string | undefined,
+  currency: DebtRecord["currency"],
+) {
+  if (!walletId) return;
+  const wallet = await walletStore.get(walletId);
+  if (!wallet || wallet.currency !== currency || wallet.kind === "credit") {
+    throw new Error("Pilih dompet tunai dengan mata uang yang sama.");
+  }
+}
+
+export async function saveDebt(debt: DebtRecord) {
+  const parsed = debtSchema.safeParse(debt);
+  if (!parsed.success) throw new Error("Periksa data utang/piutang sebelum menyimpan.");
+  if (!debt.openingBalance && !debt.walletId) {
+    throw new Error("Pilih dompet untuk mencatat perubahan saldo awal.");
+  }
+  if (debt.openingBalance && debt.walletId) {
+    throw new Error("Saldo awal tidak boleh mengubah saldo dompet.");
+  }
+
+  const db = await getDb();
+  const tx = db.transaction(["debts", "debtPayments", "wallets"], "readwrite");
+  const [existing, payments] = await Promise.all([
+    tx.objectStore("debts").get(debt.id),
+    tx.objectStore("debtPayments").getAll(),
+  ]);
+  const relatedPayments = payments.filter((payment) => payment.debtId === debt.id);
+  const paid = relatedPayments.reduce((total, payment) => total + payment.amount, 0);
+  if (paid > debt.principal) {
+    throw new Error("Nominal awal tidak boleh lebih kecil dari pembayaran yang sudah tercatat.");
+  }
+  if (
+    existing &&
+    relatedPayments.length > 0 &&
+    (existing.direction !== debt.direction || existing.currency !== debt.currency)
+  ) {
+    throw new Error("Jenis dan mata uang tidak dapat diubah setelah pembayaran dicatat.");
+  }
+  if (!debt.openingBalance) {
+    await validateDebtWallet(tx.objectStore("wallets"), debt.walletId, debt.currency);
+  }
+  await tx.objectStore("debts").put(debt);
+  await tx.done;
+}
+
+export async function deleteDebt(id: string) {
+  const db = await getDb();
+  const tx = db.transaction(["debts", "debtPayments"], "readwrite");
+  const payments = await tx.objectStore("debtPayments").getAll();
+  await Promise.all([
+    tx.objectStore("debts").delete(id),
+    ...payments
+      .filter((payment) => payment.debtId === id)
+      .map((payment) => tx.objectStore("debtPayments").delete(payment.id)),
+  ]);
+  await tx.done;
+}
+
+export async function saveDebtPayment(payment: DebtPaymentRecord) {
+  const parsed = debtPaymentSchema.safeParse(payment);
+  if (!parsed.success) throw new Error("Periksa data pembayaran sebelum menyimpan.");
+
+  const db = await getDb();
+  const tx = db.transaction(["debts", "debtPayments", "wallets"], "readwrite");
+  const [debt, payments, existingPayment] = await Promise.all([
+    tx.objectStore("debts").get(payment.debtId),
+    tx.objectStore("debtPayments").getAll(),
+    tx.objectStore("debtPayments").get(payment.id),
+  ]);
+  if (!debt) {
+    throw new Error("Catatan utang/piutang tidak ditemukan.");
+  }
+  if (existingPayment && existingPayment.debtId !== payment.debtId) {
+    throw new Error("Pembayaran tidak dapat dipindahkan ke catatan lain.");
+  }
+  const paid = payments
+    .filter((item) => item.debtId === debt.id && item.id !== payment.id)
+    .reduce((total, item) => total + item.amount, 0);
+  if (paid + payment.amount > debt.principal) {
+    throw new Error("Pembayaran melebihi sisa saldo.");
+  }
+  await validateDebtWallet(tx.objectStore("wallets"), payment.walletId, debt.currency);
+  await tx.objectStore("debtPayments").put(payment);
+  await tx.done;
+}
+
+export async function deleteDebtPayment(id: string) {
+  return (await getDb()).delete("debtPayments", id);
+}
+
+export async function getInvestments() {
+  return (await getDb()).getAll("investments");
+}
+
+export async function getInvestmentTrades() {
+  return (await getDb()).getAll("investmentTrades");
+}
+
+export async function getInvestmentPrices() {
+  return (await getDb()).getAll("investmentPrices");
+}
+
+export async function saveInvestment(investment: InvestmentRecord) {
+  const parsed = investmentSchema.safeParse(investment);
+  if (!parsed.success) throw new Error("Periksa nama, jenis, dan mata uang aset sebelum menyimpan.");
+
+  const db = await getDb();
+  const tx = db.transaction(["investments", "investmentTrades", "investmentPrices"], "readwrite");
+  const [existing, trades, prices] = await Promise.all([
+    tx.objectStore("investments").get(investment.id),
+    tx.objectStore("investmentTrades").getAll(),
+    tx.objectStore("investmentPrices").getAll(),
+  ]);
+  if (
+    existing &&
+    existing.currency !== investment.currency &&
+    (trades.some((trade) => trade.investmentId === investment.id) ||
+      prices.some((price) => price.investmentId === investment.id))
+  ) {
+    throw new Error("Mata uang aset tidak dapat diubah setelah transaksi atau harga dicatat.");
+  }
+  await tx.objectStore("investments").put(investment);
+  await tx.done;
+}
+
+export async function deleteInvestment(id: string) {
+  const db = await getDb();
+  const tx = db.transaction(["investments", "investmentTrades", "investmentPrices"], "readwrite");
+  const [trades, prices] = await Promise.all([
+    tx.objectStore("investmentTrades").getAll(),
+    tx.objectStore("investmentPrices").getAll(),
+  ]);
+  await Promise.all([
+    tx.objectStore("investments").delete(id),
+    ...trades
+      .filter((trade) => trade.investmentId === id)
+      .map((trade) => tx.objectStore("investmentTrades").delete(trade.id)),
+    ...prices
+      .filter((price) => price.investmentId === id)
+      .map((price) => tx.objectStore("investmentPrices").delete(price.id)),
+  ]);
+  await tx.done;
+}
+
+async function validateInvestmentWallet<T extends StoreNames<CuankuDB>[]>(
+  walletStore: IDBPObjectStore<CuankuDB, T, "wallets", "readwrite">,
+  walletId: string | undefined,
+  currency: InvestmentRecord["currency"],
+) {
+  if (!walletId) return;
+  const wallet = await walletStore.get(walletId);
+  if (!wallet || wallet.currency !== currency || wallet.kind === "credit") {
+    throw new Error("Pilih dompet tunai dengan mata uang yang sama.");
+  }
+}
+
+export async function saveInvestmentTrade(trade: InvestmentTradeRecord) {
+  const parsed = investmentTradeSchema.safeParse(trade);
+  if (!parsed.success) throw new Error("Periksa data transaksi investasi sebelum menyimpan.");
+
+  const db = await getDb();
+  const tx = db.transaction(["investments", "investmentTrades", "wallets"], "readwrite");
+  const [investment, trades, existing] = await Promise.all([
+    tx.objectStore("investments").get(trade.investmentId),
+    tx.objectStore("investmentTrades").getAll(),
+    tx.objectStore("investmentTrades").get(trade.id),
+  ]);
+  if (!investment) throw new Error("Aset investasi tidak ditemukan.");
+  if (existing && existing.investmentId !== trade.investmentId) {
+    throw new Error("Transaksi tidak dapat dipindahkan ke aset lain.");
+  }
+  await validateInvestmentWallet(tx.objectStore("wallets"), trade.walletId, investment.currency);
+  calculateInvestmentHolding(
+    investment,
+    [...trades.filter((item) => item.id !== trade.id), trade],
+    [],
+  );
+  await tx.objectStore("investmentTrades").put(trade);
+  await tx.done;
+}
+
+export async function deleteInvestmentTrade(id: string) {
+  const db = await getDb();
+  const tx = db.transaction(["investments", "investmentTrades"], "readwrite");
+  const [trades] = await Promise.all([
+    tx.objectStore("investmentTrades").getAll(),
+  ]);
+  const trade = trades.find((item) => item.id === id);
+  if (!trade) {
+    await tx.done;
+    return;
+  }
+  const investment = await tx.objectStore("investments").get(trade.investmentId);
+  if (investment) {
+    calculateInvestmentHolding(
+      investment,
+      trades.filter((item) => item.id !== id),
+      [],
+    );
+  }
+  await tx.objectStore("investmentTrades").delete(id);
+  await tx.done;
+}
+
+export async function saveInvestmentPrice(price: InvestmentPriceRecord) {
+  const parsed = investmentPriceSchema.safeParse(price);
+  if (!parsed.success) throw new Error("Periksa tanggal, harga, dan sumber harga sebelum menyimpan.");
+  const db = await getDb();
+  const tx = db.transaction(["investments", "investmentPrices"], "readwrite");
+  const investment = await tx.objectStore("investments").get(price.investmentId);
+  if (!investment) throw new Error("Aset investasi tidak ditemukan.");
+  await tx.objectStore("investmentPrices").put(price);
+  await tx.done;
+}
+
+export async function deleteInvestmentPrice(id: string) {
+  return (await getDb()).delete("investmentPrices", id);
 }
 
 export async function getCategories() {
@@ -421,6 +678,11 @@ export async function putBackupMetadata(
 export async function replaceAllData(data: {
   wallets: WalletRecord[];
   transactions: TransactionRecord[];
+  debts?: DebtRecord[];
+  debtPayments?: DebtPaymentRecord[];
+  investments?: InvestmentRecord[];
+  investmentTrades?: InvestmentTradeRecord[];
+  investmentPrices?: InvestmentPriceRecord[];
   categories: Category[];
   budgets: BudgetRecord[];
   exchangeRateHistory?: ExchangeRateHistoryRecord[];
@@ -441,9 +703,19 @@ export async function replaceAllData(data: {
   }
   const db = await getDb();
   const exchangeRateHistory = data.exchangeRateHistory ?? [];
+  const debts = data.debts ?? [];
+  const debtPayments = data.debtPayments ?? [];
+  const investments = data.investments ?? [];
+  const investmentTrades = data.investmentTrades ?? [];
+  const investmentPrices = data.investmentPrices ?? [];
   const tx = db.transaction([
     "wallets",
     "transactions",
+    "debts",
+    "debtPayments",
+    "investments",
+    "investmentTrades",
+    "investmentPrices",
     "categories",
     "budgets",
     "exchangeRate",
@@ -456,6 +728,11 @@ export async function replaceAllData(data: {
   await Promise.all([
     tx.objectStore("wallets").clear(),
     tx.objectStore("transactions").clear(),
+    tx.objectStore("debts").clear(),
+    tx.objectStore("debtPayments").clear(),
+    tx.objectStore("investments").clear(),
+    tx.objectStore("investmentTrades").clear(),
+    tx.objectStore("investmentPrices").clear(),
     tx.objectStore("categories").clear(),
     tx.objectStore("budgets").clear(),
     tx.objectStore("exchangeRate").clear(),
@@ -467,6 +744,11 @@ export async function replaceAllData(data: {
   await Promise.all([
     ...data.wallets.map((wallet) => tx.objectStore("wallets").put(wallet)),
     ...data.transactions.map((transaction) => tx.objectStore("transactions").put(transaction)),
+    ...debts.map((debt) => tx.objectStore("debts").put(debt)),
+    ...debtPayments.map((payment) => tx.objectStore("debtPayments").put(payment)),
+    ...investments.map((investment) => tx.objectStore("investments").put(investment)),
+    ...investmentTrades.map((trade) => tx.objectStore("investmentTrades").put(trade)),
+    ...investmentPrices.map((price) => tx.objectStore("investmentPrices").put(price)),
     ...data.categories.map((category) => tx.objectStore("categories").put(category)),
     ...data.budgets.map((budget) => tx.objectStore("budgets").put(budget)),
     ...exchangeRateHistory.map((rate) => tx.objectStore("exchangeRateHistory").put(rate)),

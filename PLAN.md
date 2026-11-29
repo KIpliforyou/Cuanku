@@ -42,6 +42,10 @@ Aplikasi tidak memakai login atau cloud database pada MVP. Data keuangan utama t
 - Mencatat pengeluaran
 - Anggaran bulanan per dompet dan kategori pengeluaran
 - Mengedit dan menghapus transaksi
+- Utang dan piutang manual dengan pembayaran sebagian, jatuh tempo, serta riwayat pembayaran
+- Pelacak portofolio investasi manual untuk saham, reksa dana, ETF, emas, obligasi, kripto, dan aset lain
+- Transaksi beli, jual, dividen, riwayat harga manual, ringkasan per mata uang, dan ekspor CSV investasi
+- Skema IndexedDB dan backup versi 10 dengan migrasi dari data versi lama
 - Dashboard saldo JPY dan IDR
 - Estimasi total lintas mata uang
 - Kurs otomatis dengan cache lokal dan fallback
@@ -64,7 +68,6 @@ Aplikasi tidak memakai login atau cloud database pada MVP. Data keuangan utama t
 - Transfer antar-dompet
 - Remitansi sebagai transaksi
 - Budgeting kompleks (multi-periode dan perencanaan lanjutan)
-- Investasi
 - AI assistant
 - Notifikasi
 - Sinkronisasi multi-perangkat
@@ -79,32 +82,38 @@ Aplikasi tidak memakai login atau cloud database pada MVP. Data keuangan utama t
 5. Saldo berjalan dihitung dengan rumus:
 
    ```text
-   saldo = saldoAwal + totalPemasukan - totalPengeluaran
+   saldo = saldoAwal + totalPemasukan - totalPengeluaran + arusTransfer + arusUtangPiutang + arusInvestasi
    ```
 
 6. Saldo awal bukan pemasukan dan tidak masuk laporan pemasukan periode.
-7. JPY dan IDR tidak pernah dijumlahkan langsung.
-8. Estimasi IDR dihitung dengan:
+7. Pokok utang/piutang dan pembayarannya tidak dihitung sebagai pemasukan atau pengeluaran; perubahan saldo dompet hanya terjadi bila transaksi dikaitkan ke dompet tunai bermata uang sama. Saldo awal utang/piutang tidak mengubah saldo dompet.
+8. Pembelian dan penjualan investasi bukan pemasukan/pengeluaran; saldo dompet hanya berubah bila transaksi ditautkan ke dompet tunai bermata uang sama. Dividen tetap tercatat terpisah dari laporan pemasukan.
+9. Posisi investasi memakai satu mata uang pencatatan dan tidak dijumlahkan lintas mata uang tanpa kurs yang valid.
+10. Harga investasi dimasukkan manual, selalu menyertakan tanggal dan sumber; tidak ada harga otomatis atau harga pengganti palsu.
+11. Jumlah unit yang dijual tidak boleh melebihi unit yang dimiliki. Modal posisi memakai metode biaya rata-rata tertimbang; untung/rugi pasar ditandai belum terealisasi.
+12. Cuanku mencatat dan menghitung portofolio, bukan memberi rekomendasi beli/jual.
+13. JPY dan IDR tidak pernah dijumlahkan langsung.
+14. Estimasi IDR dihitung dengan:
 
    ```text
    estimasiIDR = totalIDR + (totalJPY × kursJPYIDR)
    ```
 
-9. Estimasi JPY dihitung dengan:
+15. Estimasi JPY dihitung dengan:
 
    ```text
    estimasiJPY = totalJPY + (totalIDR ÷ kursJPYIDR)
    ```
 
-10. Estimasi selalu diberi label `Estimasi` dan bukan saldo riil.
-11. Kurs harus berupa angka positif dan memiliki timestamp serta sumber.
-12. Jika fetch kurs gagal, cache kurs terakhir boleh digunakan.
-13. Jika tidak ada cache kurs, estimasi gabungan tidak menampilkan angka.
-14. Transaksi hanya dapat menunjuk ke dompet yang ada.
-15. Import backup harus memvalidasi struktur, tipe, ID, relasi, mata uang, tanggal, dan nominal.
-16. Import invalid tidak boleh mengubah data lama.
-17. Dompet yang memiliki transaksi tidak boleh dihapus pada MVP untuk mencegah transaksi orphan.
-18. Data keuangan utama tidak disimpan di LocalStorage.
+16. Estimasi selalu diberi label `Estimasi` dan bukan saldo riil.
+17. Kurs harus berupa angka positif dan memiliki timestamp serta sumber.
+18. Jika fetch kurs gagal, cache kurs terakhir boleh digunakan.
+19. Jika tidak ada cache kurs, estimasi gabungan tidak menampilkan angka.
+20. Transaksi hanya dapat menunjuk ke dompet yang ada.
+21. Import backup harus memvalidasi struktur, tipe, ID, relasi, mata uang, tanggal, dan nominal.
+22. Import invalid tidak boleh mengubah data lama.
+23. Dompet yang memiliki transaksi tidak boleh dihapus pada MVP untuk mencegah transaksi orphan.
+24. Data keuangan utama tidak disimpan di LocalStorage.
 
 ## 5. Kurs Otomatis
 
