@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import CatMascot, { catMoodFromBudget, type CatMood } from "./CatMascot";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -1566,7 +1567,9 @@ export default function Home() {
     <div className="app-shell">
       <aside className="sidebar">
         <button className="brand" onClick={() => setView("dashboard")} aria-label="Beranda Cuanku">
-          <span className="brand-mark"><CatMascot view="dashboard" size={34} /></span>
+          <span className="brand-mark">
+            <CatMascot mood="happy" size={34} interactive={false} label="" />
+          </span>
           <span>cuanku</span>
         </button>
         <nav className="nav-list" aria-label="Navigasi utama">
@@ -1618,8 +1621,13 @@ export default function Home() {
               recurring: "Transaksi berulang",
             }[view]}</h1>
           </div>
-          <div className="mascot-companion" aria-label={`Maskot Cuanku sedang ${mascotMood(view)}`}>
-            <CatMascot key={view} view={view} size={76} />
+          <div className="mascot-companion">
+            <CatMascot
+              key={view}
+              mood={mascotExpression(view)}
+              size={76}
+              label={`Maskot kucing Cuanku sedang ${mascotMood(view)}`}
+            />
             <span>{mascotCaption(view)}</span>
           </div>
           <div className="top-actions">
@@ -1790,7 +1798,7 @@ export default function Home() {
                 </div>
                 {sortedTransactions.length || transfers.length ? (
                   <TransactionList transactions={sortedTransactions} transfers={transfers} limit={8} wallets={wallets} categoryName={categoryName} walletNameFor={walletNameFor} onEdit={openTransaction} onDelete={removeTransaction} onEditTransfer={openTransfer} onDeleteTransfer={removeTransfer} />
-                ) : <EmptyState icon={<ReceiptText />} title="Belum ada transaksi" action="Catat transaksi pertama" onAction={() => openTransaction()} />}
+                ) : <EmptyState title="Belum ada transaksi" action="Catat transaksi pertama" onAction={() => openTransaction()} />}
               </section>
             )}
 
@@ -1813,7 +1821,7 @@ export default function Home() {
                   <TransactionList transactions={visibleTransactions} transfers={visibleTransfers} wallets={wallets} categoryName={categoryName} walletNameFor={walletNameFor} onEdit={openTransaction} onDelete={removeTransaction} onEditTransfer={openTransfer} onDeleteTransfer={removeTransfer} />
                 ) : transactions.length || transfers.length ? (
                   <div className="empty-state"><div className="empty-icon"><ReceiptText /></div><h2>Tidak ada transaksi yang cocok</h2><button className="text-button" onClick={resetTransactionFilters}>Hapus filter</button></div>
-                ) : <EmptyState icon={<ReceiptText />} title="Belum ada transaksi" action="Tambah transaksi" onAction={() => openTransaction()} />}
+                ) : <EmptyState title="Belum ada transaksi" action="Tambah transaksi" onAction={() => openTransaction()} />}
               </section>
             )}
 
@@ -1839,7 +1847,7 @@ export default function Home() {
                     onDeleteTransfer={removeTransfer}
                   />
                 ) : (
-                  <EmptyState icon={<ArrowLeftRight />} title="Belum ada transfer" action="Buat transfer pertama" onAction={() => openTransfer()} />
+                  <EmptyState title="Belum ada transfer" action="Buat transfer pertama" onAction={() => openTransfer()} />
                 )}
               </section>
             )}
@@ -1911,7 +1919,7 @@ export default function Home() {
                     })}
                   </div>
                 ) : recurringDrafts.length === 0 ? (
-                  <EmptyState icon={<RefreshCw />} title="Belum ada aturan berulang" action="Buat aturan pertama" onAction={() => openRecurringRule()} />
+                  <EmptyState title="Belum ada aturan berulang" action="Buat aturan pertama" onAction={() => openRecurringRule()} />
                 ) : null}
               </section>
             )}
@@ -1955,7 +1963,7 @@ export default function Home() {
                       </article>
                     ))}
                   </div>
-                ) : <EmptyState icon={<WalletCards />} title="Belum ada dompet" action="Buat dompet pertama" onAction={() => openWallet()} />}
+                ) : <EmptyState title="Belum ada dompet" action="Buat dompet pertama" onAction={() => openWallet()} />}
               </section>
             )}
 
@@ -2013,6 +2021,14 @@ export default function Home() {
                                   : "Sisa anggaran"}{" "}
                             <strong>{formatMoney(remaining, wallet?.currency ?? "IDR")}</strong>
                             <span>{Math.round(spent / budget.amount * 100)}% terpakai</span>
+                            <span className="budget-mood" aria-hidden="true">
+                              <CatMascot
+                                mood={catMoodFromBudget(spent, budget.amount)}
+                                size={38}
+                                interactive={false}
+                                label=""
+                              />
+                            </span>
                           </p>
                         </article>
                       );
@@ -2020,7 +2036,6 @@ export default function Home() {
                   </div>
                 ) : (
                   <EmptyState
-                    icon={<ChartPie />}
                     title={budgets.length ? "Belum ada anggaran untuk bulan ini" : "Belum ada anggaran"}
                     action="Buat anggaran"
                     onAction={() => openBudget()}
@@ -2458,6 +2473,21 @@ function mascotMood(view: View) {
   return moods[view];
 }
 
+function mascotExpression(view: View): CatMood {
+  const expressions: Record<View, CatMood> = {
+    dashboard: "happy",
+    transactions: "idle",
+    wallets: "curious",
+    budgets: "idle",
+    reports: "curious",
+    backup: "surprised",
+    settings: "curious",
+    transfers: "surprised",
+    recurring: "sleep",
+  };
+  return expressions[view];
+}
+
 function mascotCaption(view: View) {
   const captions: Record<View, string> = {
     dashboard: "Hari ini terlihat aman",
@@ -2471,68 +2501,6 @@ function mascotCaption(view: View) {
     recurring: "Jadwalku siap",
   };
   return captions[view];
-}
-
-function CatMascot({ view, size = 76 }: { view: View; size?: number }) {
-  const surprised = ["transfers", "backup"].includes(view);
-  const curious = ["reports", "settings"].includes(view);
-  const smiling = ["dashboard", "wallets", "budgets"].includes(view);
-  const sleepy = view === "recurring";
-
-  return (
-    <svg
-      className={`cat-mascot cat-mascot-${view}`}
-      width={size}
-      height={size}
-      viewBox="0 0 128 128"
-      role="img"
-      aria-label={`Maskot kucing Cuanku: ${mascotMood(view)}`}
-    >
-      <ellipse cx="64" cy="112" rx="37" ry="7" fill="#2A241F" opacity=".08" />
-      <path d="M27 53 23 22l28 20c8-3 18-3 26 0l28-20-4 31c6 9 8 20 6 30-3 23-20 37-43 37S24 106 21 83c-2-11 1-22 6-30Z" fill="#EBAF72" />
-      <path d="M23 22l28 20-15 6Z" fill="#F8D5AE" />
-      <path d="M101 22 73 42l15 6Z" fill="#F8D5AE" />
-      <path d="M40 58c8-8 40-8 48 0 10 10 12 28 7 43-5 17-18 25-33 25S34 118 29 101c-5-15-3-33 11-43Z" fill="#FFE0B7" />
-      <path d="M45 50c9-5 29-5 38 0" fill="none" stroke="#C98246" strokeWidth="4" strokeLinecap="round" />
-      {sleepy ? (
-        <>
-          <path d="M43 82c5 5 11 5 16 0" fill="none" stroke="#40372F" strokeWidth="4" strokeLinecap="round" />
-          <path d="M69 82c5 5 11 5 16 0" fill="none" stroke="#40372F" strokeWidth="4" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          {surprised ? (
-            <>
-              <circle cx="50" cy="82" r="7" fill="#40372F" />
-              <circle cx="78" cy="82" r="7" fill="#40372F" />
-              <circle cx="48" cy="80" r="2" fill="white" />
-              <circle cx="76" cy="80" r="2" fill="white" />
-            </>
-          ) : (
-            <>
-              <ellipse cx="50" cy="82" rx={curious ? 4 : 5} ry={curious ? 8 : 7} fill="#40372F" />
-              <ellipse cx="78" cy="82" rx={curious ? 4 : 5} ry={curious ? 8 : 7} fill="#40372F" />
-              <circle cx="49" cy="80" r="1.5" fill="white" />
-              <circle cx="77" cy="80" r="1.5" fill="white" />
-            </>
-          )}
-        </>
-      )}
-      <path d="m64 91 7 5-7 5-7-5Z" fill="#D67578" />
-      {surprised ? (
-        <ellipse cx="64" cy="108" rx="7" ry="9" fill="#40372F" />
-      ) : smiling ? (
-        <path d="M64 101c-6 7-14 6-17 1m17-1c6 7 14 6 17 1" fill="none" stroke="#40372F" strokeWidth="2.5" strokeLinecap="round" />
-      ) : (
-        <path d="M58 104c4 3 8 3 12 0" fill="none" stroke="#40372F" strokeWidth="2.5" strokeLinecap="round" />
-      )}
-      <path d="M34 94H16m19 8H12m80-8h20m-20 8h24" fill="none" stroke="#40372F" strokeWidth="2" strokeLinecap="round" />
-      <g className="cat-paw">
-        <circle cx="64" cy="112" r="12" fill="#4F8F7A" />
-        <path d="M64 105v14m-7-7h14" fill="none" stroke="#FFF9F0" strokeWidth="3" strokeLinecap="round" />
-      </g>
-    </svg>
-  );
 }
 
 function NavButton({
@@ -2551,8 +2519,16 @@ function NavButton({
   return <button className={`${active ? "nav-item active" : "nav-item"}${className ? ` ${className}` : ""}`} aria-label={label} onClick={onClick}>{icon}<span>{label}</span></button>;
 }
 
-function EmptyState({ icon, title, action, onAction }: { icon: React.ReactNode; title: string; action: string; onAction: () => void }) {
-  return <div className="empty-state"><div className="empty-icon">{icon}</div><h2>{title}</h2><button className="primary-button" onClick={onAction}><Plus size={16} /> {action}</button></div>;
+function EmptyState({ title, action, onAction }: { title: string; action: string; onAction: () => void }) {
+  return (
+    <div className="empty-state">
+      <div className="empty-icon empty-cat-icon">
+        <CatMascot mood="sleep" size={88} interactive={false} label="" />
+      </div>
+      <h2>{title}</h2>
+      <button className="primary-button" onClick={onAction}><Plus size={16} /> {action}</button>
+    </div>
+  );
 }
 
 function TransactionList({

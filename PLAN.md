@@ -388,9 +388,9 @@ Fase 14–18 tetap berada di luar lingkup pekerjaan ini. Setiap perubahan pada e
 - Pembelian kartu kredit tetap tampil sebagai pengeluaran pada laporan periode, sesuai tanggal transaksi.
 
 #### Desain dan maskot
-- UI diarahkan ulang menggunakan prinsip `unslop` oleh Damir Sokolovsky, dengan permukaan hangat yang tenang, hierarki angka yang jelas, dan satu detail kucing yang konsisten.
-- Maskot Cuanku memiliki ekspresi berbeda untuk ringkasan, transaksi, dompet, anggaran, laporan, backup, pengaturan, transfer, dan jadwal berulang.
-- Gerakan maskot lembut dan dihentikan untuk preferensi reduced motion.
+- UI mengadaptasi referensi Ethereal dengan prinsip `unslop`: latar lavender dan permukaan terang pada mode Terang, permukaan navy–indigo pada mode Gelap, serta gradien mint–lime terbatas pada saldo unggulan. Pemasukan dan pengeluaran memakai warna semantik; struktur fitur dan pemisahan JPY/IDR tetap dipertahankan.
+- Maskot SVG dipakai pada logo, ekspresi tiap menu, empty state, dan indikator suasana anggaran (senang hingga 80%, siaga saat batas tercapai).
+- Interaksi mata mengikuti pointer dan respons tap/keyboard dibuat aksesibel; gerak dibatasi dan mengikuti preferensi reduced motion.
 - Aturan dan referensi desain: https://github.com/heydamir/unslop
 
 ## 12. Quality Gates
