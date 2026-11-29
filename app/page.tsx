@@ -352,6 +352,8 @@ export default function Home() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "dark" ? "#0b0d1a" : "#eef1fa");
     if (themeLoaded) localStorage.setItem("cuanku-theme", theme);
   }, [theme, themeLoaded]);
 
@@ -366,7 +368,7 @@ export default function Home() {
 
     if (!serviceWorkerSupported) return () => { active = false; };
 
-    navigator.serviceWorker.register("/sw.js").then((registration) => {
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((registration) => {
       if (!active) return;
       serviceWorkerRegistrationRef.current = registration;
       setServiceWorkerStatus("ready");

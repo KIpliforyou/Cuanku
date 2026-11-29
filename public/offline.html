@@ -3,19 +3,45 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#147a62">
+    <meta name="theme-color" content="#eef1fa">
     <title>Cuanku sedang offline</title>
     <style>
-      :root { color-scheme: light dark; font-family: Arial, Helvetica, sans-serif; }
-      body { display: grid; min-height: 100vh; margin: 0; place-items: center; background: #f5f7f7; color: #17201d; }
-      main { max-width: 420px; margin: 24px; padding: 28px; border: 1px solid #dde6e2; border-radius: 18px; background: white; }
+      :root { color-scheme: light; font-family: Arial, Helvetica, sans-serif; }
+      body {
+        display: grid; min-height: 100vh; margin: 0; place-items: center;
+        background-color: #eef1fa;
+        background-image:
+          radial-gradient(34rem 28rem at 0% 0%, rgb(201 194 247 / 56%), transparent 78%),
+          radial-gradient(30rem 24rem at 100% 8%, rgb(188 217 255 / 48%), transparent 82%),
+          radial-gradient(34rem 30rem at 100% 72%, rgb(189 239 224 / 52%), transparent 84%),
+          radial-gradient(28rem 26rem at 0% 100%, rgb(255 201 214 / 36%), transparent 82%);
+        color: #151a2b;
+      }
+      main {
+        width: min(420px, calc(100% - 32px)); margin: 16px; padding: 28px;
+        border: 1px solid rgb(255 255 255 / 74%); border-radius: 24px;
+        background: rgb(255 255 255 / 58%);
+        -webkit-backdrop-filter: blur(24px) saturate(170%);
+        backdrop-filter: blur(24px) saturate(170%);
+        box-shadow: inset 0 1px 0 rgb(255 255 255 / 88%), 0 10px 30px rgb(34 44 70 / 14%);
+      }
       h1 { margin-top: 0; font-size: 24px; }
-      p { line-height: 1.6; color: #58665f; }
+      p { line-height: 1.6; color: #4c5870; }
       a { display: inline-block; margin-top: 8px; padding: 12px 16px; border-radius: 10px; background: #147a62; color: white; font-weight: 700; text-decoration: none; }
       @media (prefers-color-scheme: dark) {
-        body { background: #111714; color: #edf4f0; }
-        main { border-color: #304138; background: #19221e; }
-        p { color: #9aa9a1; }
+        :root { color-scheme: dark; }
+        body {
+          background-color: #0b0d1a;
+          background-image:
+            radial-gradient(34rem 28rem at 0% 0%, rgb(110 86 207 / 34%), transparent 78%),
+            radial-gradient(30rem 24rem at 100% 8%, rgb(62 139 255 / 24%), transparent 82%),
+            radial-gradient(34rem 30rem at 100% 72%, rgb(46 201 167 / 18%), transparent 84%),
+            radial-gradient(28rem 26rem at 0% 100%, rgb(255 122 156 / 14%), transparent 82%);
+          color: #f5f7fc;
+        }
+        main { border-color: rgb(255 255 255 / 26%); background: rgb(255 255 255 / 14%); }
+        p { color: #c2cce0; }
+        a { background: #34d3a0; color: #0b211c; }
       }
     </style>
   </head>

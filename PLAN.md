@@ -390,6 +390,7 @@ Fase 14–18 tetap berada di luar lingkup pekerjaan ini. Setiap perubahan pada e
 #### Desain dan maskot
 - UI mengadaptasi referensi Ethereal dengan prinsip `unslop`: latar lavender dan permukaan terang pada mode Terang, permukaan navy–indigo pada mode Gelap, serta gradien mint–lime terbatas pada saldo unggulan. Pemasukan dan pengeluaran memakai warna semantik; struktur fitur dan pemisahan JPY/IDR tetap dipertahankan.
 - Liquid Glass dan seluruh palet warna diterapkan pada desktop maupun mobile: latar Midnight atau Base Terang memakai glow violet, biru, mint, dan rose; permukaan menggunakan blur 24px, aksen pemasukan/pengeluaran/peringatan tetap terbaca. Navigasi bawah dan tombol “Tambah transaksi” berlabel jelas pada mobile; tidak menambah pengaturan visual baru.
+- Layar splash/offline PWA mengikuti Base Terang dan glow yang sama; versi cache service worker dinaikkan agar shell lama dibuang, dan pembaruan worker melewati cache HTTP.
 - Maskot SVG dipakai pada logo, ekspresi tiap menu, empty state, dan indikator suasana anggaran (senang hingga 80%, siaga saat batas tercapai).
 - Interaksi mata mengikuti pointer dan respons tap/keyboard dibuat aksesibel; gerak dibatasi dan mengikuti preferensi reduced motion.
 - Aturan dan referensi desain: https://github.com/heydamir/unslop

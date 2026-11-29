@@ -549,6 +549,8 @@ h1, h2, h3, strong { font-weight: 500; }
     border-radius: 24px;
   }
 
+  .topbar { animation: none; }
+
   .nav-item.active {
     border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--glass-border));
     background: color-mix(in srgb, var(--primary) 12%, var(--glass-bg));
