@@ -778,3 +778,36 @@ h1, h2, h3, strong { font-weight: 500; }
   .investment-record-actions > .secondary-button { flex: 1; }
   .investment-history-item { align-items: flex-start; flex-direction: column; }
 }
+
+.overtime-reminder-banner { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--line)); border-radius: 14px; background: var(--surface); }
+.overtime-reminder-banner strong { font-size: 14px; }
+.overtime-reminder-banner .primary-button { flex: 0 0 auto; }
+
+.overtime-calendar { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.overtime-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 8px; }
+.overtime-weekdays span { text-align: center; color: var(--muted); font-size: 11px; font-weight: 800; }
+.overtime-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.overtime-cell { display: grid; gap: 4px; min-height: 88px; padding: 8px 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.overtime-cell.blank { min-height: 0; padding: 0; border: none; background: transparent; visibility: hidden; }
+.overtime-cell.today { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent); }
+.overtime-cell.future { opacity: 0.45; }
+.overtime-cell-date { text-align: center; color: var(--muted); font-size: 12px; font-weight: 700; }
+.overtime-cell-inputs { display: flex; align-items: center; justify-content: center; gap: 2px; }
+.overtime-cell-inputs span { color: var(--muted); font-size: 11px; font-weight: 700; }
+.overtime-cell-inputs input { width: 2.6ch; min-height: 26px; padding: 2px 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--foreground); font-size: 11px; text-align: center; }
+.overtime-cell-inputs input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+.overtime-cell-inputs input::-webkit-outer-spin-button, .overtime-cell-inputs input::-webkit-inner-spin-button { margin: 0; -webkit-appearance: none; }
+.overtime-cell-inputs input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.overtime-cell-recorded { min-height: 14px; text-align: center; color: var(--foreground); font-size: 11px; font-weight: 700; }
+
+.overtime-total { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.overtime-total span { display: block; color: var(--muted); font-size: 12px; font-weight: 800; }
+.overtime-total small { color: var(--muted); font-size: 12px; }
+.overtime-total strong { font-size: 20px; }
+
+@media (max-width: 640px) {
+  .overtime-reminder-banner { flex-direction: column; align-items: stretch; }
+  .overtime-reminder-banner .primary-button { justify-content: center; }
+  .overtime-cell { min-height: 74px; padding: 6px 3px; }
+  .overtime-cell-inputs input { width: 2.2ch; min-height: 24px; }
+}

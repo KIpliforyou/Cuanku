@@ -227,18 +227,29 @@ export type RecurringDraft = {
   createdAt: string;
 };
 
+export type OvertimeEntry = {
+  id: string;
+  date: string;
+  minutes: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export const BACKUP_REMINDER_OPTIONS = [7, 14, 30] as const;
 export type BackupReminderDays = (typeof BACKUP_REMINDER_OPTIONS)[number];
+
+export const OVERTIME_REMINDER_HOUR = 21;
 
 export type Preferences = {
   theme: "light" | "dark";
   backupReminderDays?: BackupReminderDays;
   displayCurrency?: Currency;
   showEquivalentInReports?: boolean;
+  overtimeReminderEnabled?: boolean;
 };
 
 export type BackupEnvelope = {
-  schemaVersion: 10;
+  schemaVersion: 11;
   exportedAt: string;
   app: "Cuanku";
   wallets: WalletRecord[];
@@ -250,6 +261,7 @@ export type BackupEnvelope = {
   investmentPrices: InvestmentPriceRecord[];
   categories: Category[];
   budgets: BudgetRecord[];
+  overtime: OvertimeEntry[];
   exchangeRateHistory: ExchangeRateHistoryRecord[];
   transfers: TransferRecord[];
   recurringRules: RecurringRule[];

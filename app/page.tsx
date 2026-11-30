@@ -12,6 +12,7 @@ import {
   Briefcase,
   Bus,
   ChartPie,
+  CalendarClock,
   Download,
   Gift,
   HandCoins,
@@ -70,6 +71,7 @@ import type {
   InvestmentPriceRecord,
   InvestmentRecord,
   InvestmentTradeRecord,
+  OvertimeEntry,
   Preferences,
   RecurringDraft,
   RecurringRule,
@@ -101,6 +103,8 @@ import {
   getLastBackupAt,
   getRecurringRules,
   getRecurringDrafts,
+  getOvertimeEntries,
+  getOvertimeReminderEnabled,
   getTransactions,
   getTransfers,
   getWallets,
@@ -112,15 +116,24 @@ import {
   putWallet,
   replaceAllData,
   putRecurringRule,
+  saveOvertimeEntry,
+  deleteOvertimeEntry,
   saveTransfer,
 } from "../lib/storage";
 import { categorySchema, exchangeRateCacheSchema, validateBackup } from "../lib/validation";
 import { createTransactionsCsv } from "../lib/csv";
-import { BACKUP_REMINDER_OPTIONS, BUDGET_ALERT_THRESHOLDS } from "../lib/models";
+import { BACKUP_REMINDER_OPTIONS, BUDGET_ALERT_THRESHOLDS, OVERTIME_REMINDER_HOUR } from "../lib/models";
 import { getTokyoDateString, parseRateInput, rateFromScaled, convertAmount } from "../lib/exchange-rate";
 import { getBudgetAlertLevel, getCrossedBudgetThresholds } from "../lib/budget-alerts";
+import {
+  formatOvertimeMinutes,
+  isOvertimeReminderDue,
+  overtimeDayCount,
+  tokyoHourOf,
+  totalOvertimeMinutes,
+} from "../lib/overtime";
 
-type View = "dashboard" | "transactions" | "wallets" | "budgets" | "reports" | "backup" | "settings" | "transfers" | "recurring" | "debts" | "investments";
+type View = "dashboard" | "transactions" | "wallets" | "budgets" | "overtime" | "reports" | "backup" | "settings" | "transfers" | "recurring" | "debts" | "investments";
 type ReportTransaction = Pick<TransactionRecord, "date" | "type" | "amount" | "categoryId">;
 type PersistentStorageStatus = "checking" | "granted" | "not-granted" | "unsupported" | "error";
 type ServiceWorkerStatus = "checking" | "ready" | "error";
@@ -207,6 +220,10 @@ export default function Home() {
   const [editingTransaction, setEditingTransaction] = useState<TransactionRecord | null>(null);
   const [editingBudget, setEditingBudget] = useState<BudgetRecord | null>(null);
   const [budgetViewMonth, setBudgetViewMonth] = useState(currentMonth);
+  const [overtimeEntries, setOvertimeEntries] = useState<OvertimeEntry[]>([]);
+  const [overtimeViewMonth, setOvertimeViewMonth] = useState(currentMonth);
+  const [overtimeReminderEnabled, setOvertimeReminderEnabled] = useState(true);
+  const [overtimeNow, setOvertimeNow] = useState(() => new Date());
   const [transactionTypeFilter, setTransactionTypeFilter] = useState<"all" | TransactionType | "transfer">("all");
   const [transactionCurrencyFilter, setTransactionCurrencyFilter] = useState<"all" | Currency>("all");
   const [transactionFromFilter, setTransactionFromFilter] = useState("");
@@ -282,6 +299,8 @@ export default function Home() {
           storedTransfers,
           storedLastBackupAt,
           storedBackupReminderDays,
+          storedOvertimeEntries,
+          storedOvertimeReminder,
         ] = await Promise.all([
           getWallets(),
           getTransactions(),
@@ -297,6 +316,8 @@ export default function Home() {
           getTransfers(),
           getLastBackupAt(),
           getBackupReminderDays(),
+          getOvertimeEntries(),
+          getOvertimeReminderEnabled(),
         ]);
         let resolvedRateHistory = storedRateHistory;
         if (
@@ -339,6 +360,8 @@ export default function Home() {
         setRecurringDrafts(storedRecurringDrafts);
         setLastBackupAt(storedLastBackupAt);
         setBackupReminderDays(storedBackupReminderDays);
+        setOvertimeEntries(storedOvertimeEntries);
+        setOvertimeReminderEnabled(storedOvertimeReminder);
         setCategories(
           storedCategories.length
             ? storedCategories.map((category) => ({
@@ -540,6 +563,99 @@ export default function Home() {
     const wallet = wallets.find((item) => item.id === budget.walletId);
     if (wallet) budgetRemainders[wallet.currency] += budget.amount - budgetSpent(budget);
   }
+
+  const overtimeEntryByDate = new Map(overtimeEntries.map((entry) => [entry.date, entry]));
+  const overtimeTotal = totalOvertimeMinutes(overtimeEntries, overtimeViewMonth);
+  const overtimeDaysRecorded = overtimeDayCount(overtimeEntries, overtimeViewMonth);
+  const [overtimeYear, overtimeMonthNumber] = overtimeViewMonth.split("-").map(Number);
+  const overtimeDaysInMonth = new Date(overtimeYear, overtimeMonthNumber, 0).getDate();
+  const overtimeFirstWeekday = new Date(overtimeYear, overtimeMonthNumber - 1, 1).getDay();
+  const overtimeToday = getTokyoDateString(overtimeNow);
+  const overtimeTokyoHour = tokyoHourOf(overtimeNow);
+  const overtimeReminderDue = isOvertimeReminderDue({
+    enabled: overtimeReminderEnabled,
+    hasEntryToday: overtimeEntryByDate.has(overtimeToday),
+    tokyoHour: overtimeTokyoHour,
+  });
+
+  async function setOvertimeForDate(date: string, hours: number, minutes: number) {
+    const clampedHours = Math.max(0, Math.min(23, Math.trunc(hours) || 0));
+    const clampedMinutes = Math.max(0, Math.min(59, Math.trunc(minutes) || 0));
+    const total = clampedHours * 60 + clampedMinutes;
+    const existing = overtimeEntryByDate.get(date);
+    try {
+      if (total === 0) {
+        if (existing) await deleteOvertimeEntry(existing.id);
+        setOvertimeEntries((entries) => entries.filter((entry) => entry.date !== date));
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const entry: OvertimeEntry = {
+        id: date,
+        date,
+        minutes: total,
+        createdAt: existing?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+      await saveOvertimeEntry(entry);
+      setOvertimeEntries((entries) => [
+        ...entries.filter((item) => item.date !== date),
+        entry,
+      ]);
+    } catch {
+      setToast("Catatan lembur gagal disimpan. Coba lagi.");
+    }
+  }
+
+  async function updateOvertimeReminder(enabled: boolean) {
+    setOvertimeReminderEnabled(enabled);
+    if (enabled && "Notification" in window && Notification.permission === "default") {
+      void Notification.requestPermission();
+    }
+    try {
+      await putBackupMetadata(lastBackupAt, backupReminderDays, enabled);
+      setToast(enabled ? "Pengingat lembur pukul 21.00 aktif." : "Pengingat lembur dimatikan.");
+    } catch {
+      setToast("Pengaturan pengingat lembur gagal disimpan.");
+    }
+  }
+
+  useEffect(() => {
+    const now = new Date();
+    const tokyoHour = tokyoHourOf(now);
+    if (tokyoHour >= OVERTIME_REMINDER_HOUR) return;
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Tokyo",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(now);
+    const tokyoMinute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+    const minutesUntil = OVERTIME_REMINDER_HOUR * 60 - (tokyoHour * 60 + tokyoMinute);
+    const timeout = window.setTimeout(() => setOvertimeNow(new Date()), minutesUntil * 60_000);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  const overtimeNotifiedRef = useRef(false);
+  useEffect(() => {
+    if (!overtimeReminderDue || overtimeNotifiedRef.current) return;
+    overtimeNotifiedRef.current = true;
+    if ("Notification" in window && Notification.permission === "granted") {
+      try {
+        new Notification("Cuanku", {
+          body: "Belum ada catatan lembur hari ini.",
+          tag: "cuanku-overtime-reminder",
+        });
+      } catch {
+        // Notification may be unavailable in this browser context.
+      }
+    }
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.ready.then((registration) => {
+        registration.active?.postMessage({ type: "OVERTIME_REMINDER" });
+      }).catch(() => undefined);
+    }
+  }, [overtimeReminderDue]);
 
   async function refreshWallets() {
     setWallets(await getWallets());
@@ -1288,7 +1404,7 @@ export default function Home() {
   async function exportBackup() {
     const exportedAt = new Date().toISOString();
     const backup: BackupEnvelope = {
-      schemaVersion: 10,
+      schemaVersion: 11,
       exportedAt,
       app: "Cuanku",
       wallets,
@@ -1300,6 +1416,7 @@ export default function Home() {
       investmentPrices,
       categories,
       budgets,
+      overtime: overtimeEntries,
       exchangeRateHistory: rateHistory,
       transfers,
       recurringRules,
@@ -1309,6 +1426,7 @@ export default function Home() {
         backupReminderDays,
         displayCurrency,
         showEquivalentInReports,
+        overtimeReminderEnabled,
       },
     };
     let url: string | null = null;
@@ -1435,6 +1553,7 @@ export default function Home() {
         investmentPrices: backup.investmentPrices,
         categories: backup.categories,
         budgets: backup.budgets,
+        overtime: backup.overtime,
         exchangeRateHistory: backup.exchangeRateHistory,
         transfers: backup.transfers,
         recurringRules: backup.recurringRules,
@@ -1455,6 +1574,8 @@ export default function Home() {
       setTransfers(backup.transfers);
       setRecurringRules(backup.recurringRules);
       setRecurringDrafts(backup.recurringDrafts);
+      setOvertimeEntries(backup.overtime);
+      setOvertimeReminderEnabled(backup.preferences?.overtimeReminderEnabled ?? true);
       const importedRate = [...backup.exchangeRateHistory]
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
       setRate(importedRate ? {
@@ -1503,6 +1624,7 @@ export default function Home() {
       investmentPrices: [],
       categories: DEFAULT_CATEGORIES,
       budgets: [],
+      overtime: [],
       exchangeRateHistory: [],
       transfers: [],
       recurringRules: [],
@@ -1523,6 +1645,7 @@ export default function Home() {
     setTransfers([]);
     setRecurringRules([]);
     setRecurringDrafts([]);
+    setOvertimeEntries([]);
     setLastBackupAt(null);
     setToast("Seluruh data berhasil dihapus");
   }
@@ -1661,6 +1784,7 @@ export default function Home() {
           <NavButton active={view === "transactions"} icon={<ReceiptText size={18} />} label="Transaksi" onClick={() => setView("transactions")} />
           <NavButton className="mobile-more-item" active={view === "wallets"} icon={<WalletCards size={18} />} label="Dompet" onClick={() => setView("wallets")} />
           <NavButton active={view === "budgets"} icon={<ChartPie size={18} />} label="Anggaran" onClick={() => setView("budgets")} />
+          <NavButton active={view === "overtime"} icon={<CalendarClock size={18} />} label="Lembur" onClick={() => setView("overtime")} />
           <NavButton active={view === "reports"} icon={<Landmark size={18} />} label="Laporan" onClick={() => setView("reports")} />
           <NavButton className="mobile-more-item" active={view === "transfers"} icon={<ArrowLeftRight size={18} />} label="Transfer" onClick={() => setView("transfers")} />
           <NavButton className="mobile-more-item" active={view === "recurring"} icon={<RefreshCw size={18} />} label="Berulang" onClick={() => setView("recurring")} />
@@ -1702,6 +1826,7 @@ export default function Home() {
               transactions: "Transaksi",
               wallets: "Dompet",
               budgets: "Anggaran",
+              overtime: "Catatan lembur",
               reports: "Laporan",
               debts: "Utang & Piutang",
               investments: "Investasi",
@@ -1810,6 +1935,14 @@ export default function Home() {
                   <aside className="recurring-draft-banner" role="status">
                     <strong>{recurringDrafts.length} transaksi berulang menunggu konfirmasi.</strong>
                     <button className="text-button" onClick={() => setView("recurring")}>Tinjau draf</button>
+                  </aside>
+                )}
+                {overtimeReminderDue && (
+                  <aside className="overtime-reminder-banner" role="status">
+                    <strong>Sudah lewat 21.00 — lembur hari ini belum dicatat.</strong>
+                    <button className="primary-button" onClick={() => setView("overtime")}>
+                      <CalendarClock size={16} /> Catat lembur
+                    </button>
                   </aside>
                 )}
                 <div className="balance-grid">
@@ -2148,6 +2281,80 @@ export default function Home() {
               </section>
             )}
 
+            {view === "overtime" && (
+              <section>
+                <div className="section-heading">
+                  <div><p className="eyebrow">Jam kerja</p><h2>Catatan lembur</h2></div>
+                  <div className="budget-heading-actions">
+                    <label className="month-picker">Bulan<input type="month" value={overtimeViewMonth} onChange={(event) => setOvertimeViewMonth(event.target.value)} /></label>
+                  </div>
+                </div>
+                <div className="overtime-calendar">
+                  <div className="overtime-weekdays" aria-hidden="true">
+                    {["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"].map((weekday) => (
+                      <span key={weekday}>{weekday}</span>
+                    ))}
+                  </div>
+                  <div className="overtime-grid" role="group" aria-label={`Kalender lembur ${overtimeViewMonth}`}>
+                    {Array.from({ length: overtimeFirstWeekday }, (_, index) => (
+                      <div className="overtime-cell blank" key={`blank-${index}`} />
+                    ))}
+                    {Array.from({ length: overtimeDaysInMonth }, (_, index) => index + 1).map((day) => {
+                      const date = `${overtimeViewMonth}-${String(day).padStart(2, "0")}`;
+                      const entry = overtimeEntryByDate.get(date);
+                      const isToday = date === overtimeToday;
+                      const isFuture = date > overtimeToday;
+                      return (
+                        <div
+                          key={date}
+                          className={`overtime-cell${isToday ? " today" : ""}${isFuture ? " future" : ""}`}
+                        >
+                          <span className="overtime-cell-date">{day}</span>
+                          <div className="overtime-cell-inputs">
+                            <input
+                              type="number"
+                              min={0}
+                              max={23}
+                              step={1}
+                              inputMode="numeric"
+                              aria-label={`Jam lembur ${date}`}
+                              disabled={isFuture}
+                              value={entry ? Math.floor(entry.minutes / 60) : ""}
+                              onChange={(event) =>
+                                void setOvertimeForDate(date, Number(event.target.value), entry ? entry.minutes % 60 : 0)
+                              }
+                            />
+                            <span aria-hidden="true">:</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={59}
+                              step={1}
+                              inputMode="numeric"
+                              aria-label={`Menit lembur ${date}`}
+                              disabled={isFuture}
+                              value={entry ? entry.minutes % 60 : ""}
+                              onChange={(event) =>
+                                void setOvertimeForDate(date, entry ? Math.floor(entry.minutes / 60) : 0, Number(event.target.value))
+                              }
+                            />
+                          </div>
+                          <span className="overtime-cell-recorded">{entry ? formatOvertimeMinutes(entry.minutes) : ""}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="overtime-total">
+                  <div>
+                    <span>Total {overtimeViewMonth}</span>
+                    <small>{overtimeDaysRecorded} hari tercatat</small>
+                  </div>
+                  <strong>{formatOvertimeMinutes(overtimeTotal)}</strong>
+                </div>
+              </section>
+            )}
+
             {view === "reports" && (
               <section>
                 <div className="section-heading">
@@ -2371,6 +2578,21 @@ export default function Home() {
                   <small>{lastBackupAt ? `Backup terakhir: ${new Date(lastBackupAt).toLocaleString("id-ID")}` : "Belum ada backup yang tercatat."}</small>
                 </article>
                 <article className="settings-card">
+                  <h2>Pengingat lembur</h2>
+                  <p>
+                    Cuanku mengingatkan kamu mencatat lembur pukul {OVERTIME_REMINDER_HOUR}.00 waktu Tokyo
+                    jika hari itu belum ada catatan.
+                  </p>
+                  <label className="checkbox-option">
+                    <input
+                      type="checkbox"
+                      checked={overtimeReminderEnabled}
+                      onChange={(event) => void updateOvertimeReminder(event.target.checked)}
+                    />
+                    Ingatkan catat lembur setiap {String(OVERTIME_REMINDER_HOUR).padStart(2, "0")}.00
+                  </label>
+                </article>
+                <article className="settings-card">
                   <h2>Penyimpanan browser</h2>
                   <p>Permintaan ini membantu mencegah browser menghapus data lokal secara otomatis, tetapi tidak menggantikan backup.</p>
                   <p className="storage-status" aria-live="polite">
@@ -2568,6 +2790,7 @@ function mascotMood(view: View) {
     transactions: "mencatat",
     wallets: "merawat dompet",
     budgets: "jaga anggaran",
+    overtime: "mencatat lembur",
     reports: "menganalisis",
     backup: "siap berjaga",
     settings: "mengatur",
@@ -2585,6 +2808,7 @@ function mascotExpression(view: View): CatMood {
     transactions: "idle",
     wallets: "curious",
     budgets: "idle",
+    overtime: "idle",
     reports: "curious",
     backup: "surprised",
     settings: "curious",
@@ -2602,6 +2826,7 @@ function mascotCaption(view: View) {
     transactions: "Catatan rapi",
     wallets: "Dompet aman",
     budgets: "Tetap dalam batas",
+    overtime: "Jam tercatat rapi",
     reports: "Sudah dihitung",
     backup: "Salinan aman",
     settings: "Semua nyaman",

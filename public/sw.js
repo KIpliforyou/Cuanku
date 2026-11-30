@@ -14,6 +14,14 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
+  if (event.data?.type === "OVERTIME_REMINDER") {
+    event.waitUntil(
+      self.registration.showNotification("Cuanku", {
+        body: "Belum ada catatan lembur hari ini.",
+        tag: "cuanku-overtime-reminder",
+      }),
+    );
+  }
 });
 
 self.addEventListener("activate", (event) => {

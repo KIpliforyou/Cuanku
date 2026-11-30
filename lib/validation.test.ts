@@ -29,7 +29,7 @@ const backup = {
 describe("backup validation", () => {
   it("migrates a valid version 1 backup without losing transactions", () => {
     const migrated = validateBackup(backup);
-    expect(migrated.schemaVersion).toBe(10);
+    expect(migrated.schemaVersion).toBe(11);
     expect(migrated.transactions).toEqual(backup.transactions);
     expect(migrated.debts).toEqual([]);
     expect(migrated.debtPayments).toEqual([]);
@@ -37,6 +37,7 @@ describe("backup validation", () => {
     expect(migrated.investmentTrades).toEqual([]);
     expect(migrated.investmentPrices).toEqual([]);
     expect(migrated.budgets).toEqual([]);
+    expect(migrated.overtime).toEqual([]);
     expect(migrated.exchangeRateHistory).toEqual([]);
     expect(migrated.transfers).toEqual([]);
     expect(migrated.recurringRules).toEqual([]);
@@ -49,6 +50,7 @@ describe("backup validation", () => {
       backupReminderDays: 14,
       displayCurrency: "IDR",
       showEquivalentInReports: false,
+      overtimeReminderEnabled: true,
     });
   });
 
@@ -102,6 +104,7 @@ describe("backup validation", () => {
       backupReminderDays: 30,
       displayCurrency: "JPY",
       showEquivalentInReports: true,
+      overtimeReminderEnabled: true,
     });
     expect(current.budgets).toHaveLength(1);
     expect(current.debts).toEqual([]);
@@ -516,5 +519,90 @@ describe("backup validation", () => {
 
     expect(() => validateBackup(incomeCategoryBackup)).toThrow(/expense category/i);
     expect(() => validateBackup(duplicateBudgetBackup)).toThrow(/duplicate budgets/i);
+  });
+
+  it("accepts version 11 backups with overtime entries", () => {
+    const overtime = {
+      id: "2026-11-28",
+      date: "2026-11-28",
+      minutes: 90,
+      createdAt: "2026-11-28T00:00:00.000Z",
+      updatedAt: "2026-11-28T00:00:00.000Z",
+    };
+    const migrated = validateBackup({
+      ...backup,
+      schemaVersion: 11,
+      budgets: [],
+      exchangeRateHistory: [],
+      transfers: [],
+      recurringRules: [],
+      recurringDrafts: [],
+      debts: [],
+      debtPayments: [],
+      investments: [],
+      investmentTrades: [],
+      investmentPrices: [],
+      overtime: [overtime],
+      preferences: { theme: "dark", overtimeReminderEnabled: false },
+    });
+    expect(migrated.schemaVersion).toBe(11);
+    expect(migrated.overtime).toEqual([overtime]);
+    expect(migrated.preferences?.overtimeReminderEnabled).toBe(false);
+  });
+
+  it("fills missing overtime and reminder settings when importing version 10 backups", () => {
+    const migrated = validateBackup({
+      ...backup,
+      schemaVersion: 10,
+      budgets: [],
+      exchangeRateHistory: [],
+      transfers: [],
+      recurringRules: [],
+      recurringDrafts: [],
+      debts: [],
+      debtPayments: [],
+      investments: [],
+      investmentTrades: [],
+      investmentPrices: [],
+      preferences: { theme: "dark" },
+    });
+    expect(migrated.schemaVersion).toBe(11);
+    expect(migrated.overtime).toEqual([]);
+    expect(migrated.preferences?.overtimeReminderEnabled).toBe(true);
+  });
+
+  it("rejects overtime entries with invalid minutes or duplicate dates", () => {
+    const base = {
+      ...backup,
+      schemaVersion: 11,
+      budgets: [],
+      exchangeRateHistory: [],
+      transfers: [],
+      recurringRules: [],
+      recurringDrafts: [],
+      debts: [],
+      debtPayments: [],
+      investments: [],
+      investmentTrades: [],
+      investmentPrices: [],
+      transactions: [],
+    };
+    const entry = {
+      id: "2026-11-28",
+      date: "2026-11-28",
+      minutes: 90,
+      createdAt: "2026-11-28T00:00:00.000Z",
+      updatedAt: "2026-11-28T00:00:00.000Z",
+    };
+
+    expect(() => validateBackup({ ...base, overtime: [{ ...entry, minutes: 0 }] })).toThrow(
+      /versi 11 tidak valid/i,
+    );
+    expect(() => validateBackup({ ...base, overtime: [{ ...entry, minutes: 1441 }] })).toThrow(
+      /versi 11 tidak valid/i,
+    );
+    expect(() => validateBackup({ ...base, overtime: [entry, { ...entry, id: "2026-11-28" }] })).toThrow(
+      /duplicate overtime/i,
+    );
   });
 });

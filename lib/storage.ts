@@ -19,6 +19,7 @@ import type {
   InvestmentTradeRecord,
   RecurringDraft,
   RecurringRule,
+  OvertimeEntry,
   TransactionRecord,
   TransferRecord,
   WalletRecord,
@@ -31,10 +32,11 @@ import {
   investmentPriceSchema,
   investmentSchema,
   investmentTradeSchema,
+  overtimeSchema,
 } from "./validation";
 import { calculateInvestmentHolding } from "./investments";
 
-export const DATABASE_SCHEMA_VERSION = 10;
+export const DATABASE_SCHEMA_VERSION = 11;
 
 export interface CuankuDB extends DBSchema {
   wallets: { key: string; value: WalletRecord };
@@ -46,6 +48,7 @@ export interface CuankuDB extends DBSchema {
   investmentPrices: { key: string; value: InvestmentPriceRecord };
   categories: { key: string; value: Category };
   budgets: { key: string; value: BudgetRecord };
+  overtime: { key: string; value: OvertimeEntry };
   exchangeRate: { key: string; value: ExchangeRateCache };
   exchangeRateHistory: { key: string; value: ExchangeRateHistoryRecord };
   transfers: { key: string; value: TransferRecord };
@@ -111,6 +114,9 @@ export function applyCuankuMigrations(
     db.createObjectStore("investments", { keyPath: "id" });
     db.createObjectStore("investmentTrades", { keyPath: "id" });
     db.createObjectStore("investmentPrices", { keyPath: "id" });
+  }
+  if (oldVersion < 11) {
+    db.createObjectStore("overtime", { keyPath: "id" });
   }
   if (oldVersion < DATABASE_SCHEMA_VERSION) {
     void transaction.objectStore("meta").put(DATABASE_SCHEMA_VERSION, "schemaVersion");
@@ -206,6 +212,18 @@ export async function deleteBudget(id: string) {
 }
 export async function deleteTransaction(id: string) {
   return (await getDb()).delete("transactions", id);
+}
+
+export async function getOvertimeEntries() {
+  const entries = await (await getDb()).getAll("overtime");
+  return entries.sort((a, b) => a.date.localeCompare(b.date));
+}
+export async function saveOvertimeEntry(entry: OvertimeEntry) {
+  const validated = overtimeSchema.parse(entry);
+  return (await getDb()).put("overtime", validated);
+}
+export async function deleteOvertimeEntry(id: string) {
+  return (await getDb()).delete("overtime", id);
 }
 
 export async function getDebts() {
@@ -652,9 +670,18 @@ export async function getBackupReminderDays(): Promise<BackupReminderDays> {
   return 14;
 }
 
+export async function getOvertimeReminderEnabled(): Promise<boolean> {
+  const value = await (await getDb()).get("meta", "overtimeReminderEnabled");
+  if (value === undefined) return true;
+  if (typeof value === "boolean") return value;
+  console.warn("Invalid overtime reminder flag found in local metadata; enabling it.");
+  return true;
+}
+
 export async function putBackupMetadata(
   lastBackupAt: string | null,
   backupReminderDays?: BackupReminderDays,
+  overtimeReminderEnabled?: boolean,
 ) {
   if (lastBackupAt !== null && !Number.isFinite(Date.parse(lastBackupAt))) {
     throw new Error("Backup timestamp must be a valid date");
@@ -672,6 +699,9 @@ export async function putBackupMetadata(
   if (backupReminderDays !== undefined) {
     await tx.store.put(backupReminderDays, "backupReminderDays");
   }
+  if (overtimeReminderEnabled !== undefined) {
+    await tx.store.put(overtimeReminderEnabled, "overtimeReminderEnabled");
+  }
   await tx.done;
 }
 
@@ -685,6 +715,7 @@ export async function replaceAllData(data: {
   investmentPrices?: InvestmentPriceRecord[];
   categories: Category[];
   budgets: BudgetRecord[];
+  overtime?: OvertimeEntry[];
   exchangeRateHistory?: ExchangeRateHistoryRecord[];
   transfers?: TransferRecord[];
   recurringRules?: RecurringRule[];
@@ -708,6 +739,7 @@ export async function replaceAllData(data: {
   const investments = data.investments ?? [];
   const investmentTrades = data.investmentTrades ?? [];
   const investmentPrices = data.investmentPrices ?? [];
+  const overtime = data.overtime ?? [];
   const tx = db.transaction([
     "wallets",
     "transactions",
@@ -718,6 +750,7 @@ export async function replaceAllData(data: {
     "investmentPrices",
     "categories",
     "budgets",
+    "overtime",
     "exchangeRate",
     "exchangeRateHistory",
     "transfers",
@@ -735,6 +768,7 @@ export async function replaceAllData(data: {
     tx.objectStore("investmentPrices").clear(),
     tx.objectStore("categories").clear(),
     tx.objectStore("budgets").clear(),
+    tx.objectStore("overtime").clear(),
     tx.objectStore("exchangeRate").clear(),
     tx.objectStore("exchangeRateHistory").clear(),
     tx.objectStore("transfers").clear(),
@@ -751,6 +785,7 @@ export async function replaceAllData(data: {
     ...investmentPrices.map((price) => tx.objectStore("investmentPrices").put(price)),
     ...data.categories.map((category) => tx.objectStore("categories").put(category)),
     ...data.budgets.map((budget) => tx.objectStore("budgets").put(budget)),
+    ...overtime.map((entry) => tx.objectStore("overtime").put(entry)),
     ...exchangeRateHistory.map((rate) => tx.objectStore("exchangeRateHistory").put(rate)),
     ...(data.transfers ?? []).map((transfer) => tx.objectStore("transfers").put(transfer)),
     ...(data.recurringRules ?? []).map((rule) => tx.objectStore("recurringRules").put(rule)),

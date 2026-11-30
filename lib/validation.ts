@@ -9,6 +9,7 @@ import type {
   InvestmentPriceRecord,
   InvestmentRecord,
   InvestmentTradeRecord,
+  OvertimeEntry,
   Preferences,
 } from "./models";
 import { convertAmount } from "./exchange-rate";
@@ -199,6 +200,20 @@ const preferenceV6Schema = preferenceV2Schema.extend({
   showEquivalentInReports: z.boolean().optional(),
 });
 
+export const overtimeSchema = z.object({
+  id: z.string().min(1),
+  date: dateOnlySchema,
+  minutes: z.number().safe().int().min(1).max(1440),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+}).refine((entry) => entry.id === entry.date, {
+  message: "Catatan lembur harus memakai tanggal sebagai identikator.",
+});
+
+const preferenceV11Schema = preferenceV6Schema.extend({
+  overtimeReminderEnabled: z.boolean().optional(),
+});
+
 const rateHistorySchema = z.object({
   id: z.string().min(1),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -314,11 +329,17 @@ export const backupV9Schema = backupV8Schema.extend({
   debtPayments: z.array(debtPaymentSchema),
 });
 
-export const backupSchema = backupV9Schema.extend({
+export const backupV10Schema = backupV9Schema.extend({
   schemaVersion: z.literal(10),
   investments: z.array(investmentSchema),
   investmentTrades: z.array(investmentTradeSchema),
   investmentPrices: z.array(investmentPriceSchema),
+});
+
+export const backupSchema = backupV10Schema.extend({
+  schemaVersion: z.literal(11),
+  overtime: z.array(overtimeSchema),
+  preferences: preferenceV11Schema.optional(),
 });
 
 type ParsedBackup = {
@@ -333,6 +354,7 @@ type ParsedBackup = {
   investmentPrices?: InvestmentPriceRecord[];
   categories: z.infer<typeof categorySchema>[];
   budgets?: z.infer<typeof budgetSchema>[];
+  overtime?: OvertimeEntry[];
   exchangeRateHistory?: z.infer<typeof rateHistorySchema>[];
   transfers?: z.infer<typeof transferSchema>[];
   recurringRules?: z.infer<typeof recurringRuleSchema>[];
@@ -342,7 +364,7 @@ type ParsedBackup = {
 
 function normalizeBackup(parsed: ParsedBackup): BackupEnvelope {
   return {
-    schemaVersion: 10,
+    schemaVersion: 11,
     exportedAt: parsed.exportedAt,
     app: parsed.app,
     wallets: parsed.wallets,
@@ -357,6 +379,7 @@ function normalizeBackup(parsed: ParsedBackup): BackupEnvelope {
       ...budget,
       alertThresholds: budget.alertThresholds ?? [80, 100],
     })),
+    overtime: parsed.overtime ?? [],
     exchangeRateHistory: parsed.exchangeRateHistory ?? [],
     transfers: parsed.transfers ?? [],
     recurringRules: parsed.recurringRules ?? [],
@@ -367,6 +390,7 @@ function normalizeBackup(parsed: ParsedBackup): BackupEnvelope {
           backupReminderDays: parsed.preferences.backupReminderDays ?? 14,
           displayCurrency: parsed.preferences.displayCurrency ?? "IDR",
           showEquivalentInReports: parsed.preferences.showEquivalentInReports ?? false,
+          overtimeReminderEnabled: parsed.preferences.overtimeReminderEnabled ?? true,
         }
       : undefined,
   };
@@ -387,6 +411,7 @@ function parseBackupVersion(value: unknown): BackupEnvelope {
     8: "Struktur file backup tidak valid. Data lokal tidak diubah.",
     9: "Struktur file backup versi 9 tidak valid. Data lokal tidak diubah.",
     10: "Struktur file backup versi 10 tidak valid. Data lokal tidak diubah.",
+    11: "Struktur file backup versi 11 tidak valid. Data lokal tidak diubah.",
   };
   const schemas = {
     1: backupV1Schema,
@@ -398,7 +423,8 @@ function parseBackupVersion(value: unknown): BackupEnvelope {
     7: backupV7Schema,
     8: backupV8Schema,
     9: backupV9Schema,
-    10: backupSchema,
+    10: backupV10Schema,
+    11: backupSchema,
   } as const;
   const schema = schemas[version.data.schemaVersion as keyof typeof schemas];
   if (!schema) throw new Error(`Versi backup ${version.data.schemaVersion} tidak didukung.`);
@@ -583,5 +609,8 @@ export function validateBackup(value: unknown) {
     return thresholds.some((threshold) => !allowedThresholds.has(threshold)) ||
       new Set(thresholds).size !== thresholds.length;
   })) throw new Error("A budget has invalid or duplicate alert thresholds");
+  if (new Set(parsed.overtime.map((entry) => entry.id)).size !== parsed.overtime.length) {
+    throw new Error("Backup contains duplicate overtime entries for the same date");
+  }
   return parsed;
 }
