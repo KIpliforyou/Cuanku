@@ -70,6 +70,7 @@ export default function InvestmentPage({
   const [assetType, setAssetType] = useState<InvestmentAssetType>("stock");
   const [assetCurrency, setAssetCurrency] = useState<Currency>("IDR");
   const [tradeInvestment, setTradeInvestment] = useState<InvestmentRecord | null>(null);
+  const [editingTrade, setEditingTrade] = useState<InvestmentTradeRecord | null>(null);
   const [tradeType, setTradeType] = useState<InvestmentTradeRecord["type"]>("buy");
   const [tradeQuantity, setTradeQuantity] = useState("");
   const [tradeUnitPrice, setTradeUnitPrice] = useState("");
@@ -92,6 +93,7 @@ export default function InvestmentPage({
     setAssetCurrency(investment?.currency ?? "IDR");
     setAssetFormOpen(true);
     setTradeInvestment(null);
+    setEditingTrade(null);
     setPriceInvestment(null);
     setMessage("");
   }
@@ -120,16 +122,20 @@ export default function InvestmentPage({
   function openTradeForm(
     investment: InvestmentRecord,
     requestedType: InvestmentTradeRecord["type"] = "buy",
+    trade?: InvestmentTradeRecord,
   ) {
     setTradeInvestment(investment);
-    setTradeType(requestedType);
-    setTradeQuantity("");
-    setTradeUnitPrice("");
-    setTradeFee("0");
-    setTradeAmount("");
-    setTradeDate(getTokyoDateString());
-    setTradeWalletId(cashWallets.find((wallet) => wallet.currency === investment.currency)?.id ?? "");
-    setTradeNote("");
+    setEditingTrade(trade ?? null);
+    setTradeType(trade?.type ?? requestedType);
+    setTradeQuantity(trade && trade.type !== "dividend" ? String(trade.quantity) : "");
+    setTradeUnitPrice(trade && trade.type !== "dividend" ? String(trade.unitPrice) : "");
+    setTradeFee(trade && trade.type !== "dividend" ? String(trade.fee) : "0");
+    setTradeAmount(trade?.type === "dividend" ? String(trade.amount) : "");
+    setTradeDate(trade?.date ?? getTokyoDateString());
+    setTradeWalletId(trade
+      ? trade.walletId ?? ""
+      : cashWallets.find((wallet) => wallet.currency === investment.currency)?.id ?? "");
+    setTradeNote(trade?.note ?? "");
     setAssetFormOpen(false);
     setPriceInvestment(null);
     setMessage("");
@@ -140,12 +146,12 @@ export default function InvestmentPage({
     if (!tradeInvestment) return;
     const now = new Date().toISOString();
     const common = {
-      id: crypto.randomUUID(),
+      id: editingTrade?.id ?? crypto.randomUUID(),
       investmentId: tradeInvestment.id,
       date: tradeDate,
       walletId: tradeWalletId || undefined,
       note: tradeNote.trim() || undefined,
-      createdAt: now,
+      createdAt: editingTrade?.createdAt ?? now,
       updatedAt: now,
     };
     let trade: InvestmentTradeRecord;
@@ -178,7 +184,10 @@ export default function InvestmentPage({
       await saveInvestmentTrade(trade);
       await onDataChange();
       setTradeInvestment(null);
-      setMessage(`${tradeTypeLabels[tradeType]} investasi berhasil dicatat.`);
+      setEditingTrade(null);
+      setMessage(editingTrade
+        ? `${tradeTypeLabels[tradeType]} investasi berhasil diperbarui.`
+        : `${tradeTypeLabels[tradeType]} investasi berhasil dicatat.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Transaksi investasi gagal disimpan.");
     }
@@ -194,6 +203,7 @@ export default function InvestmentPage({
     setPriceSource("Manual");
     setAssetFormOpen(false);
     setTradeInvestment(null);
+    setEditingTrade(null);
     setMessage("");
   }
 
@@ -238,6 +248,10 @@ export default function InvestmentPage({
     try {
       await deleteInvestmentTrade(trade.id);
       await onDataChange();
+      if (editingTrade?.id === trade.id) {
+        setEditingTrade(null);
+        setTradeInvestment(null);
+      }
       setMessage("Transaksi investasi dihapus.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Transaksi investasi gagal dihapus.");
@@ -416,8 +430,8 @@ export default function InvestmentPage({
       {tradeInvestment && (
         <form className="investment-form-card" onSubmit={(event) => void submitTrade(event)}>
           <div className="section-heading">
-            <h3>Catat transaksi · {tradeInvestment.name}</h3>
-            <button type="button" className="icon-button" aria-label="Tutup form transaksi" onClick={() => setTradeInvestment(null)}><X size={16} /></button>
+            <h3>{editingTrade ? "Ubah transaksi" : "Catat transaksi"} · {tradeInvestment.name}</h3>
+            <button type="button" className="icon-button" aria-label="Tutup form transaksi" onClick={() => { setTradeInvestment(null); setEditingTrade(null); }}><X size={16} /></button>
           </div>
           <div className="investment-filters" aria-label="Jenis transaksi investasi">
             {(["buy", "sell", "dividend"] as const).map((type) => (
@@ -467,7 +481,7 @@ export default function InvestmentPage({
             </p>
           )}
           {tradeType === "dividend" && <p className="investment-inline-note">Dividen dicatat terpisah dari pemasukan bulanan.</p>}
-          <button className="primary-button" type="submit">Simpan transaksi</button>
+          <button className="primary-button" type="submit">{editingTrade ? "Simpan perubahan" : "Simpan transaksi"}</button>
         </form>
       )}
 
@@ -544,6 +558,13 @@ export default function InvestmentPage({
                         {trade.note ? ` · ${trade.note}` : ""}
                       </span>
                       <small>{walletName(trade.walletId)}{trade.type !== "dividend" && trade.fee ? ` · biaya ${formatMoney(trade.fee, investment.currency)}` : ""}</small>
+                      <button
+                        className="text-button"
+                        aria-label={`Ubah transaksi ${tradeTypeLabels[trade.type]} ${investment.name}`}
+                        onClick={() => openTradeForm(investment, trade.type, trade)}
+                      >
+                        Ubah transaksi
+                      </button>
                       <button className="text-button" onClick={() => void removeTrade(trade)}>Hapus transaksi</button>
                     </div>
                   ))}
