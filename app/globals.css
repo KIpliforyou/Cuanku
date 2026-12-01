@@ -783,11 +783,11 @@ h1, h2, h3, strong { font-weight: 500; }
 .overtime-reminder-banner strong { font-size: 14px; }
 .overtime-reminder-banner .primary-button { flex: 0 0 auto; }
 
-.overtime-calendar { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
-.overtime-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 8px; }
-.overtime-weekdays span { text-align: center; color: var(--muted); font-size: 11px; font-weight: 800; }
-.overtime-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
-.overtime-cell { display: grid; gap: 4px; min-height: 88px; padding: 8px 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.overtime-calendar { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow-x: hidden; width: 100%; min-width: 0; }
+.overtime-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.overtime-weekdays span { text-align: center; color: var(--muted); font-size: 11px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overtime-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; width: 100%; min-width: 0; }
+.overtime-cell { display: grid; gap: 4px; min-height: 88px; padding: 8px 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); min-width: 0; overflow: hidden; }
 .overtime-cell.blank { min-height: 0; padding: 0; border: none; background: transparent; visibility: hidden; }
 .overtime-cell.today { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent); }
 .overtime-cell.future { opacity: 0.45; }
@@ -808,6 +808,26 @@ h1, h2, h3, strong { font-weight: 500; }
 @media (max-width: 640px) {
   .overtime-reminder-banner { flex-direction: column; align-items: stretch; }
   .overtime-reminder-banner .primary-button { justify-content: center; }
-  .overtime-cell { min-height: 74px; padding: 6px 3px; }
-  .overtime-cell-inputs input { width: 2.2ch; min-height: 24px; }
+  .overtime-calendar { margin-top: 10px; padding: 6px; }
+  .overtime-weekdays span { font-size: 9px; }
+  .overtime-grid { gap: 2px; }
+  .overtime-cell { min-height: 50px; padding: 2px 1px; gap: 1px; }
+  .overtime-cell-date { font-size: 10px; }
+  .overtime-cell-inputs { gap: 1px; }
+  .overtime-cell-inputs span { font-size: 8px; }
+  .overtime-cell-inputs input { width: 1.6ch; min-height: 20px; padding: 1px 2px; font-size: 10px; }
+  .overtime-cell-recorded { font-size: 8px; min-height: 12px; }
+  .overtime-total { margin-top: 6px; padding: 8px 10px; gap: 8px; }
+  .overtime-total strong { font-size: 16px; }
+  .overtime-total span, .overtime-total small { font-size: 11px; }
+}
+
+@media (max-width: 360px) {
+  .overtime-calendar { padding: 4px; }
+  .overtime-weekdays span { font-size: 8px; }
+  .overtime-cell { min-height: 44px; padding: 1px; }
+  .overtime-cell-date { font-size: 9px; }
+  .overtime-cell-inputs span { font-size: 7px; }
+  .overtime-cell-inputs input { width: 1.4ch; min-height: 18px; font-size: 9px; }
+  .overtime-cell-recorded { font-size: 7px; }
 }

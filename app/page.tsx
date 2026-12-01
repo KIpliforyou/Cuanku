@@ -1784,7 +1784,6 @@ export default function Home() {
           <NavButton active={view === "transactions"} icon={<ReceiptText size={18} />} label="Transaksi" onClick={() => setView("transactions")} />
           <NavButton className="mobile-more-item" active={view === "wallets"} icon={<WalletCards size={18} />} label="Dompet" onClick={() => setView("wallets")} />
           <NavButton active={view === "budgets"} icon={<ChartPie size={18} />} label="Anggaran" onClick={() => setView("budgets")} />
-          <NavButton active={view === "overtime"} icon={<CalendarClock size={18} />} label="Lembur" onClick={() => setView("overtime")} />
           <NavButton active={view === "reports"} icon={<Landmark size={18} />} label="Laporan" onClick={() => setView("reports")} />
           <NavButton className="mobile-more-item" active={view === "transfers"} icon={<ArrowLeftRight size={18} />} label="Transfer" onClick={() => setView("transfers")} />
           <NavButton className="mobile-more-item" active={view === "recurring"} icon={<RefreshCw size={18} />} label="Berulang" onClick={() => setView("recurring")} />
@@ -1792,9 +1791,10 @@ export default function Home() {
           <NavButton className="mobile-more-item" active={view === "debts"} icon={<HandCoins size={18} />} label="Utang & Piutang" onClick={() => setView("debts")} />
           <NavButton className="mobile-more-item" active={view === "backup"} icon={<Download size={18} />} label="Backup" onClick={() => setView("backup")} />
           <NavButton className="mobile-more-item" active={view === "settings"} icon={<Settings size={18} />} label="Pengaturan" onClick={() => setView("settings")} />
-          <div className={`mobile-more${["wallets", "transfers", "recurring", "debts", "investments", "backup", "settings"].includes(view) ? " active" : ""}`} ref={moreMenuRef}>
+          <NavButton className="mobile-more-item" active={view === "overtime"} icon={<CalendarClock size={18} />} label="Lembur" onClick={() => setView("overtime")} />
+          <div className={`mobile-more${["wallets", "transfers", "recurring", "debts", "investments", "backup", "settings", "overtime"].includes(view) ? " active" : ""}`} ref={moreMenuRef}>
             <button
-              className={`nav-item${["wallets", "transfers", "recurring", "debts", "investments", "backup", "settings"].includes(view) ? " active" : ""}`}
+              className={`nav-item${["wallets", "transfers", "recurring", "debts", "investments", "backup", "settings", "overtime"].includes(view) ? " active" : ""}`}
               aria-expanded={moreOpen}
               aria-controls="mobile-more-menu"
               aria-label="Lainnya"
@@ -1811,6 +1811,7 @@ export default function Home() {
                 <button onClick={() => selectMoreView("debts")}><HandCoins size={18} /> Utang &amp; Piutang</button>
                 <button onClick={() => selectMoreView("backup")}><Download size={18} /> Backup</button>
                 <button onClick={() => selectMoreView("settings")}><Settings size={18} /> Pengaturan</button>
+                <button onClick={() => selectMoreView("overtime")}><CalendarClock size={18} /> Catatan lembur</button>
               </nav>
             )}
           </div>
